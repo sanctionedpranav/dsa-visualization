@@ -163,6 +163,13 @@ inline std::string dsa_val({name}* p, std::unordered_map<std::string, std::strin
 inline std::string dsa_val(const {name}& ref, std::unordered_map<std::string, std::string>& heap, std::unordered_map<const void*, std::string>& id_map, int& counter) {{
     return dsa_serialize_ptr(&ref, heap, id_map, counter);
 }}
+template <>
+struct DsaStructSerializer<{name}> {{
+    static constexpr bool available = true;
+    static std::string serialize(const {name}* p, std::unordered_map<std::string, std::string>& heap, std::unordered_map<const void*, std::string>& id_map, int& counter) {{
+        return dsa_serialize_ptr(p, heap, id_map, counter);
+    }}
+}};
 }}
 """
 
@@ -383,6 +390,12 @@ struct DsaRank : DsaRank<N - 1> {{}};
 template <>
 struct DsaRank<0> {{}};
 
+template <typename T, typename Enable = void>
+struct DsaStructSerializer {{
+    static constexpr bool available = false;
+    static std::string serialize(const T*, HeapMap&, IdMap&, int&) {{ return "null"; }}
+}};
+
 template <typename T>
 inline std::string dsa_val(const T& v, HeapMap& heap, IdMap& id_map, int& counter);
 
@@ -453,12 +466,23 @@ inline std::string dsa_set_impl(const void* ptr, Iter begin_it, Iter end_it, Hea
     return "{{\\"ref\\":\\"" + id + "\\"}}";
 }}
 
-// Tier 5: Pointers (registered raw arrays & generic pointer addresses)
+// Tier 6: Instrumented structs passed by value
+template <typename T>
+inline typename std::enable_if<DsaStructSerializer<std::remove_cv_t<T>>::available, std::string>::type
+dsa_dispatch(const T& obj, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<6>) {{
+    using BaseT = std::remove_cv_t<T>;
+    return DsaStructSerializer<BaseT>::serialize(&obj, heap, id_map, counter);
+}}
+
+// Tier 5: Pointers (instrumented struct pointers, registered raw arrays & generic pointers)
 template <typename T>
 inline typename std::enable_if<std::is_pointer<T>::value, std::string>::type
 dsa_dispatch(T p, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<5>) {{
     if (!p) return "null";
     using ElemT = std::remove_cv_t<std::remove_pointer_t<T>>;
+    if constexpr (DsaStructSerializer<ElemT>::available) {{
+        return DsaStructSerializer<ElemT>::serialize((const ElemT*)p, heap, id_map, counter);
+    }}
     if constexpr (std::is_arithmetic_v<ElemT> && !std::is_same_v<ElemT, char>) {{
         auto sz_it = known_array_sizes().find((const void*)p);
         if (sz_it != known_array_sizes().end()) {{
@@ -670,7 +694,7 @@ inline std::string dsa_val(const T (&arr)[N], HeapMap& heap, IdMap& id_map, int&
 
 template <typename T>
 inline std::string dsa_val(const T& v, HeapMap& heap, IdMap& id_map, int& counter) {{
-    return dsa_dispatch(v, heap, id_map, counter, DsaRank<5>{{}});
+    return dsa_dispatch(v, heap, id_map, counter, DsaRank<6>{{}});
 }}
 
 template <typename T>

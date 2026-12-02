@@ -259,6 +259,60 @@ function extractNodeValue(fields: Record<string, TraceValue>): string {
   return '•';
 }
 
+function resolveCollectionItem(
+  item: TraceValue,
+  heap: Record<string, HeapEntry>,
+  allowShortTuple: boolean
+): TracePrimitive | undefined {
+  if (isPrimitive(item)) {
+    if (typeof item === 'string' && /^0x[0-9a-f]{4,}$/i.test(item)) {
+      const refEntry = heap[`p_${item}`] ?? heap[item];
+      if (refEntry?.kind === 'object') {
+        return extractNodeValue(refEntry.fields);
+      }
+    }
+    return item;
+  }
+  if (isTraceRef(item)) {
+    const refEntry = heap[item.ref];
+    if (!refEntry) return undefined;
+    if (refEntry.kind === 'object') {
+      return extractNodeValue(refEntry.fields);
+    }
+    if (allowShortTuple && refEntry.kind === 'array' && refEntry.items.length > 0 && refEntry.items.length <= 4) {
+      const parts = refEntry.items.map((sub) => {
+        if (isPrimitive(sub)) {
+          if (typeof sub === 'string' && /^0x[0-9a-f]{4,}$/i.test(sub)) {
+            const subObj = heap[`p_${sub}`] ?? heap[sub];
+            if (subObj?.kind === 'object') return extractNodeValue(subObj.fields);
+          }
+          return String(sub);
+        }
+        if (isTraceRef(sub) && heap[sub.ref]?.kind === 'object') {
+          return extractNodeValue((heap[sub.ref] as { kind: 'object'; fields: Record<string, TraceValue> }).fields);
+        }
+        return '•';
+      });
+      return `(${parts.join(',')})`;
+    }
+  }
+  return undefined;
+}
+
+function resolveCollectionItems(
+  items: TraceValue[],
+  heap: Record<string, HeapEntry>,
+  allowShortTuple: boolean
+): TracePrimitive[] | null {
+  const out: TracePrimitive[] = [];
+  for (const item of items) {
+    const resolved = resolveCollectionItem(item, heap, allowShortTuple);
+    if (resolved === undefined) return null;
+    out.push(resolved);
+  }
+  return out;
+}
+
 function formatStackValueShort(val: TraceValue | undefined, heap: Record<string, HeapEntry>): string | null {
   if (val === undefined) return null;
   if (typeof val === 'object' && val !== null && 'kind' in val && val.kind === 'undefined') return null;
@@ -270,7 +324,10 @@ function formatStackValueShort(val: TraceValue | undefined, heap: Record<string,
       return `${entry.typeName}(${extractNodeValue(entry.fields)})`;
     }
     if (entry.kind === 'array') {
-      const preview = entry.items.slice(0, 3).map((x) => (isPrimitive(x) ? String(x) : '…'));
+      const preview = entry.items.slice(0, 3).map((x) => {
+        const res = resolveCollectionItem(x, heap, true);
+        return res !== undefined ? String(res) : '…';
+      });
       return `[${preview.join(',')}${entry.items.length > 3 ? ',…' : ''}]`;
     }
     return entry.typeName || entry.kind;
@@ -1060,13 +1117,27 @@ export function detectScene(
     // Skip empty CLI boilerplate parameter `args` (e.g., Java main(String[] args))
     if (varName === 'args' && entry.items.length === 0 && !hintByVar.has(varName)) continue;
 
-    const prims = entry.items.filter(isPrimitive);
-    if (entry.items.length > 0 && prims.length !== entry.items.length) continue;
-
-    seenArrayIds.add(val.ref);
-    const values = prims;
     const hint = hintByVar.get(varName);
     const typeLow = (entry.typeName || '').toLowerCase();
+
+    const treatAsStack =
+      questionType === 'stack'
+        ? hint !== 'array' && hint !== 'queue'
+        : questionType === 'auto' &&
+          (hint === 'stack' || typeLow === 'stack' || (hint !== 'array' && hint !== 'queue' && STACK_NAME_RE.test(varName)));
+
+    const treatAsQueue =
+      !treatAsStack &&
+      (questionType === 'queue'
+        ? hint !== 'array' && hint !== 'stack'
+        : questionType === 'auto' &&
+          (hint === 'queue' || typeLow === 'queue' || typeLow.includes('deque') || (hint !== 'array' && QUEUE_NAME_RE.test(varName))));
+
+    const resolved = resolveCollectionItems(entry.items, heap, treatAsStack || treatAsQueue);
+    if (resolved === null) continue;
+
+    seenArrayIds.add(val.ref);
+    const values = resolved;
 
     if (
       !sieveVisual &&
@@ -1090,12 +1161,6 @@ export function detectScene(
     const prevEntry = isTraceRef(prevVal) ? prevHeap[prevVal.ref] : undefined;
     const prevLen = prevEntry && prevEntry.kind === 'array' ? prevEntry.items.length : null;
 
-    const treatAsStack =
-      questionType === 'stack'
-        ? hint !== 'array' && hint !== 'queue'
-        : questionType === 'auto' &&
-          (hint === 'stack' || typeLow === 'stack' || (hint !== 'array' && hint !== 'queue' && STACK_NAME_RE.test(varName)));
-
     if (treatAsStack) {
       let op: StackModel['op'] = null;
       if (prevLen !== null) {
@@ -1110,12 +1175,6 @@ export function detectScene(
       stacks.push({ id: val.ref, name: varName, items: values, op });
       continue;
     }
-
-    const treatAsQueue =
-      questionType === 'queue'
-        ? hint !== 'array' && hint !== 'stack'
-        : questionType === 'auto' &&
-          (hint === 'queue' || typeLow === 'queue' || typeLow.includes('deque') || (hint !== 'array' && QUEUE_NAME_RE.test(varName)));
 
     if (treatAsQueue) {
       let op: QueueModel['op'] = null;

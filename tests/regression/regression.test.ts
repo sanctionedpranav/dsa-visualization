@@ -435,7 +435,13 @@ public:
     expect(res.frames[res.frames.length - 1].stdout).toContain('Output: [[3], [9, 20], [15, 7]]');
     const scenes = detectSceneForFrames(res.frames, [], code);
     expect(scenes.some((s) => s.trees.length > 0)).toBe(true);
-    expect(scenes.some((s) => s.queues.some((q) => q.name === 'q'))).toBe(true);
+    const qScenes = scenes.filter((s) => s.queues.some((q) => q.name === 'q' && q.items.length > 0));
+    expect(qScenes.length).toBeGreaterThan(0);
+    // Queue of TreeNode* must display actual node values (9, 20), never raw hex memory addresses
+    const allQItems = qScenes.flatMap((s) => s.queues.find((q) => q.name === 'q')?.items ?? []).map(String);
+    expect(allQItems).toContain('9');
+    expect(allQItems).toContain('20');
+    expect(allQItems.some((item) => /^0x[0-9a-f]+$/i.test(item))).toBe(false);
   }, 30000);
 
   it('REG-17: C++ LeetCode dailyTemperatures with deque<int> stack compiles generically, outputs [1, 1, 4, 2, 1, 1, 0, 0], and supports exotic containers', async () => {
