@@ -127,14 +127,23 @@ function readJsonBody(req: http.IncomingMessage, maxBodyBytes: number): Promise<
   });
 }
 
+function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, '');
+}
+
 function resolveCorsOrigin(
   reqOrigin: string | undefined,
   configured: string | string[]
 ): string {
-  if (typeof configured === 'string') return configured;
-  if (configured.length === 0) return '*';
-  if (reqOrigin && configured.includes(reqOrigin)) return reqOrigin;
-  return configured[0];
+  if (typeof configured === 'string') {
+    const clean = normalizeOrigin(configured);
+    return clean || '*';
+  }
+  const normalized = configured.map(normalizeOrigin).filter(Boolean);
+  if (normalized.length === 0) return '*';
+  const cleanReq = reqOrigin ? normalizeOrigin(reqOrigin) : undefined;
+  if (cleanReq && normalized.includes(cleanReq)) return cleanReq;
+  return normalized[0];
 }
 
 function applyCorsHeaders(

@@ -179,6 +179,11 @@ describe('Architecture & Decoupled API: Standalone Backend + TraceClient', () =>
 
     const notFound = await invokeHandler(handler, { method: 'GET', url: '/v2/unknown' });
     expect(notFound.statusCode).toBe(404);
+
+    // Trailing slash in CORS_ORIGIN must be normalized so browsers accept preflight/response
+    const slashHandler = createTraceHandler({ corsOrigin: 'https://my-app.vercel.app/' });
+    const slashHealth = await invokeHandler(slashHandler, { method: 'GET', url: '/api/health' });
+    expect(slashHealth.headers['access-control-allow-origin']).toBe('https://my-app.vercel.app');
   });
 
   it('buildEndpointUrl and createHttpTraceClient connect cleanly to remote standalone origins', async () => {

@@ -348,8 +348,8 @@ export async function runJavaTrace(
     try {
       await execFileAsync(
         'java',
-        ['-cp', CACHE_DIR, 'JavaInstrumenter', srcPath, instPath],
-        { timeout: 10000 }
+        ['-Xmx128m', '-cp', CACHE_DIR, 'JavaInstrumenter', srcPath, instPath],
+        { timeout: 25000 }
       );
     } catch (err: unknown) {
       const e = err as { stderr?: string; message?: string };
@@ -368,7 +368,7 @@ export async function runJavaTrace(
       await execFileAsync(
         'javac',
         ['-cp', compileCp, '-d', classesDir, ...filesToCompile],
-        { timeout: 15000 }
+        { timeout: 25000 }
       );
     } catch (err: unknown) {
       const e = err as { stderr?: string; message?: string };

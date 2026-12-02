@@ -58,7 +58,7 @@ export function createHttpTraceClient(options: TraceClientOptions = {}): TraceBa
   const apiPrefix = options.apiPrefix ?? '/api';
   const fetchFn = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const extraHeaders = options.headers ?? {};
-  const timeoutMs = options.timeoutMs ?? 20000;
+  const timeoutMs = options.timeoutMs ?? 45000;
 
   return {
     getBaseUrl() {

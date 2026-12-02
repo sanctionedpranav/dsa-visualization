@@ -166,11 +166,101 @@ inline std::string dsa_val(const {name}& ref, std::unordered_map<std::string, st
 """
 
 
+CPP_STDLIB_HEADER = """#ifndef __DSA_STDLIB_PCH
+#define __DSA_STDLIB_PCH 1
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <map>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
+#include <queue>
+#include <deque>
+#include <stack>
+#include <algorithm>
+#include <cmath>
+#include <climits>
+#include <numeric>
+#include <utility>
+#include <type_traits>
+#endif
+"""
+
+
+def get_cpp_cache_dir() -> str:
+    preferred = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".cache", "cpp"))
+    try:
+        os.makedirs(preferred, exist_ok=True)
+        probe = os.path.join(preferred, ".write_test")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("1")
+        os.remove(probe)
+        return preferred
+    except OSError:
+        fallback = os.path.join(tempfile.gettempdir(), "dsa_cpp_cache")
+        os.makedirs(fallback, exist_ok=True)
+        return fallback
+
+
+def ensure_cpp_pch() -> str | None:
+    cache_dir = get_cpp_cache_dir()
+    hpp_path = os.path.join(cache_dir, "stdlib.hpp")
+    pch_path = os.path.join(cache_dir, "stdlib.hpp.pch")
+    meta_path = os.path.join(cache_dir, "stdlib.meta")
+
+    ver = ""
+    try:
+        v_proc = subprocess.run(["clang++", "--version"], capture_output=True, text=True, timeout=5)
+        ver = (v_proc.stdout or "").splitlines()[0] if v_proc.returncode == 0 else ""
+    except Exception:
+        pass
+
+    expected_meta = f"{ver}\n{hash(CPP_STDLIB_HEADER)}"
+    if os.path.exists(pch_path) and os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as mf:
+                if mf.read() == expected_meta:
+                    return pch_path
+        except OSError:
+            pass
+
+    with open(hpp_path, "w", encoding="utf-8") as hf:
+        hf.write(CPP_STDLIB_HEADER)
+
+    tmp_pch = os.path.join(cache_dir, f"stdlib.{os.getpid()}.pch")
+    try:
+        proc = subprocess.run(
+            ["clang++", "-std=c++17", "-O0", "-w", "-x", "c++-header", hpp_path, "-o", tmp_pch],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode == 0 and os.path.exists(tmp_pch):
+            os.replace(tmp_pch, pch_path)
+            with open(meta_path, "w", encoding="utf-8") as mf:
+                mf.write(expected_meta)
+            return pch_path
+    except Exception:
+        pass
+    if os.path.exists(tmp_pch):
+        try:
+            os.remove(tmp_pch)
+        except OSError:
+            pass
+    return None
+
+
 def build_cpp_runtime_header(trace_path: str, stdout_path: str, max_steps: int):
     tp = trace_path.replace("\\", "\\\\").replace('"', '\\"')
     sp = stdout_path.replace("\\", "\\\\").replace('"', '\\"')
 
     return f"""
+#ifndef __DSA_STDLIB_PCH
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -185,6 +275,7 @@ def build_cpp_runtime_header(trace_path: str, stdout_path: str, max_steps: int):
 #include <stack>
 #include <utility>
 #include <type_traits>
+#endif
 
 namespace __dsa {{
 
@@ -755,6 +846,7 @@ struct ListNode {
 """
 
     prelude = f"""
+#ifndef __DSA_STDLIB_PCH
 #include <iostream>
 #include <vector>
 #include <string>
@@ -768,6 +860,7 @@ struct ListNode {
 #include <cmath>
 #include <climits>
 #include <numeric>
+#endif
 using namespace std;
 {tree_def}
 {list_def}
@@ -1094,6 +1187,11 @@ int main() {{
 
 
 def main():
+    if "--precompile" in sys.argv[1:]:
+        pch = ensure_cpp_pch()
+        print(json.dumps({"ok": pch is not None, "pch": pch}))
+        return
+
     payload = json.loads(sys.stdin.read())
     lang = payload.get("language", "cpp")
     code = payload.get("code", "")
@@ -1119,15 +1217,32 @@ def main():
             with open(prelude_path, "w", encoding="utf-8") as f:
                 f.write(prelude_text)
 
+        pch_path = ensure_cpp_pch() if lang == "cpp" else None
+
         if lang == "c":
             ast_cmd = ["clang", "-Xclang", "-ast-dump=json", "-fsyntax-only", src_path]
         else:
-            ast_cmd = ["clang++", "-std=c++17"]
+            ast_cmd = ["clang++", "-std=c++17", "-O0", "-w"]
+            if pch_path:
+                ast_cmd.extend(["-include-pch", pch_path])
             if prelude_path:
                 ast_cmd.extend(["-include", prelude_path])
             ast_cmd.extend(["-Xclang", "-ast-dump=json", "-fsyntax-only", src_path])
 
-        ast_proc = subprocess.run(ast_cmd, capture_output=True, text=True, timeout=10)
+        ast_proc = subprocess.run(ast_cmd, capture_output=True, text=True, timeout=30)
+        if ast_proc.returncode != 0 and pch_path and (
+            "AST file" in ast_proc.stderr or "precompiled header" in ast_proc.stderr or "PCH" in ast_proc.stderr
+        ):
+            try:
+                os.remove(pch_path)
+            except OSError:
+                pass
+            pch_path = None
+            fallback_cmd = ["clang++", "-std=c++17", "-O0", "-w"]
+            if prelude_path:
+                fallback_cmd.extend(["-include", prelude_path])
+            fallback_cmd.extend(["-Xclang", "-ast-dump=json", "-fsyntax-only", src_path])
+            ast_proc = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=30)
         if ast_proc.returncode != 0:
             print(json.dumps({
                 "language": lang,
@@ -1213,11 +1328,15 @@ def main():
             f.write(final_cpp)
 
         exe_path = os.path.join(tmpdir, "runner")
+        comp_cmd = ["clang++", "-std=c++17", "-O0", "-w"]
+        if pch_path:
+            comp_cmd.extend(["-include-pch", pch_path])
+        comp_cmd.extend([final_src_path, "-o", exe_path])
         comp_proc = subprocess.run(
-            ["clang++", "-std=c++17", "-O0", "-w", final_src_path, "-o", exe_path],
+            comp_cmd,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=30,
         )
         if comp_proc.returncode != 0:
             print(json.dumps({
@@ -1237,7 +1356,7 @@ def main():
                 input="" if is_leetcode_cpp else stdin_text,
                 capture_output=True,
                 text=True,
-                timeout=4,
+                timeout=6,
             )
             if run_proc.returncode != 0 and run_proc.stderr:
                 err_msg = run_proc.stderr.strip()

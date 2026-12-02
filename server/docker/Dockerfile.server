@@ -15,8 +15,9 @@ RUN npm ci --omit=dev && npm install --no-save tsx
 COPY server ./server
 COPY shared ./shared
 
-RUN mkdir -p /app/server/.cache/java \
-  && javac -d /app/server/.cache/java /app/server/runners/JavaInstrumenter.java /app/server/runners/__DsaRt.java
+RUN mkdir -p /app/server/.cache/java /app/server/.cache/cpp \
+  && javac -d /app/server/.cache/java /app/server/runners/JavaInstrumenter.java /app/server/runners/__DsaRt.java \
+  && python3 /app/server/runners/cpp_instrumenter.py --precompile
 
 ENV HOST=0.0.0.0
 ENV PORT=3001

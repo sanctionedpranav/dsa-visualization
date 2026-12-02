@@ -29,11 +29,11 @@ export function runCCppTrace(
           language,
           status: 'error',
           truncatedReason: 'TIMEOUT',
-          error: 'Execution timed out (15s compilation/run limit)',
+          error: 'Execution timed out (45s compilation/run limit)',
           frames: [],
         });
       }
-    }, 15000);
+    }, 45000);
 
     child.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
