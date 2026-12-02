@@ -12,8 +12,8 @@ import {
   runTrace,
   setExecutionMode,
   setTraceBackendUrl,
-} from '../../src/engine/runner';
-import { buildEndpointUrl } from '../../src/engine/traceClient';
+} from '../../client/engine/runner';
+import { buildEndpointUrl } from '../../client/engine/traceClient';
 
 function invokeHandler(
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>,
@@ -59,7 +59,7 @@ function invokeHandler(
 }
 
 describe('Architecture & Decoupled API: Standalone Backend + TraceClient', () => {
-  it('enforces strict decoupling boundaries: server/ and shared/ never import from src/', async () => {
+  it('enforces strict decoupling boundaries: server/ and shared/ never import from client/', async () => {
     async function collectTsFiles(dir: string): Promise<string[]> {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       const files: string[] = [];
@@ -79,11 +79,11 @@ describe('Architecture & Decoupled API: Standalone Backend + TraceClient', () =>
 
     for (const file of serverFiles) {
       const content = await fs.readFile(file, 'utf-8');
-      expect(content).not.toMatch(/from\s+['"](?:\.\.\/)+src\b/);
+      expect(content).not.toMatch(/from\s+['"](?:\.\.\/)+(?:src|client)\b/);
     }
     for (const file of sharedFiles) {
       const content = await fs.readFile(file, 'utf-8');
-      expect(content).not.toMatch(/from\s+['"](?:\.\.\/)+(?:src|server)\b/);
+      expect(content).not.toMatch(/from\s+['"](?:\.\.\/)+(?:src|client|server)\b/);
     }
   });
 

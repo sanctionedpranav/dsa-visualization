@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
-import { compactTraceFrames } from '../../src/engine/compactTrace';
-import { detectSceneForFrames } from '../../src/engine/detector';
-import { executeInstrumentedJS } from '../../src/engine/jsInstrument';
+import { compactTraceFrames } from '../../client/engine/compactTrace';
+import { detectSceneForFrames } from '../../client/engine/detector';
+import { executeInstrumentedJS } from '../../client/engine/jsInstrument';
 import { runCCppTrace } from '../../server/runners/cCppRunner';
 import { runJavaTrace } from '../../server/runners/javaRunner';
 import { runPythonTraceServer } from '../../server/runners/pythonRunner';

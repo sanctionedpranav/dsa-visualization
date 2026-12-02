@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { executeInstrumentedJS } from '../../src/engine/jsInstrument';
+import { executeInstrumentedJS } from '../../client/engine/jsInstrument';
 
 describe('Unit: JavaScript AST Instrumentor & Executor', () => {
   it('returns error status with message on syntax error', () => {

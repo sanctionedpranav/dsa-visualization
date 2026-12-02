@@ -1,4 +1,4 @@
-import type { SupportedLanguage } from '../src/types/trace';
+import type { SupportedLanguage } from '../client/types/trace';
 
 export interface CodePreset {
   id: string;

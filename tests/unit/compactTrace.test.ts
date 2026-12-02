@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
-import { compactTraceFrames } from '../../src/engine/compactTrace';
-import type { TraceFrame } from '../../src/types/trace';
+import { compactTraceFrames } from '../../client/engine/compactTrace';
+import type { TraceFrame } from '../../client/types/trace';
 
 function makeFrame(
   step: number,

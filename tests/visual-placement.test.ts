@@ -3,10 +3,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import net from 'node:net';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createTraceServer } from '../server/app';
-import { compactTraceFrames } from '../src/engine/compactTrace';
-import { detectSceneForFrames, parseVizHints } from '../src/engine/detector';
-import { createHttpTraceClient } from '../src/engine/runner';
-import type { DetectedScene, TraceFrame } from '../src/types/trace';
+import { compactTraceFrames } from '../client/engine/compactTrace';
+import { detectSceneForFrames, parseVizHints } from '../client/engine/detector';
+import { createHttpTraceClient } from '../client/engine/runner';
+import type { DetectedScene, TraceFrame } from '../client/types/trace';
 import { traceAnyLanguage } from './helpers/traceHelper';
 import { QUESTIONS_70, type QuestionCategory } from './questions/questionsCatalog';
 

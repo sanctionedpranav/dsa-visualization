@@ -1,4 +1,4 @@
-import type { QuestionType, SupportedLanguage } from '../../src/types/trace';
+import type { QuestionType, SupportedLanguage } from '../../client/types/trace';
 
 export type QuestionCategory =
   | 'array'

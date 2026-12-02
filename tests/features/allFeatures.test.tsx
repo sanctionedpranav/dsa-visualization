@@ -1,14 +1,14 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { App } from '../../src/App';
-import { LinkedListVisualizer } from '../../src/components/visualizers/LinkedListVisualizer';
-import { MathVisualizer } from '../../src/components/visualizers/MathVisualizer';
-import { PlaybackBar } from '../../src/components/PlaybackBar';
-import { QueueVisualizer } from '../../src/components/visualizers/QueueVisualizer';
-import { SplitDivider } from '../../src/components/ResizableSplit';
-import { StackVisualizer } from '../../src/components/visualizers/StackVisualizer';
-import { StringVisualizer } from '../../src/components/visualizers/StringVisualizer';
-import { InspectorPane } from '../../src/components/InspectorPane';
+import { App } from '../../client/App';
+import { LinkedListVisualizer } from '../../client/components/visualizers/LinkedListVisualizer';
+import { MathVisualizer } from '../../client/components/visualizers/MathVisualizer';
+import { PlaybackBar } from '../../client/components/PlaybackBar';
+import { QueueVisualizer } from '../../client/components/visualizers/QueueVisualizer';
+import { SplitDivider } from '../../client/components/ResizableSplit';
+import { StackVisualizer } from '../../client/components/visualizers/StackVisualizer';
+import { StringVisualizer } from '../../client/components/visualizers/StringVisualizer';
+import { InspectorPane } from '../../client/components/InspectorPane';
 
 describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
   it('App renders strictly 3 resizable panes (2 SplitDividers), theme toggle, Reset Layout, Question Type, and Playback controls', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
-import { compactTraceFrames } from '../../src/engine/compactTrace';
-import { detectSceneForFrames, parseVizHints } from '../../src/engine/detector';
+import { compactTraceFrames } from '../../client/engine/compactTrace';
+import { detectSceneForFrames, parseVizHints } from '../../client/engine/detector';
 import { traceAnyLanguage } from '../helpers/traceHelper';
 import { QUESTIONS_70, type QuestionCategory } from './questionsCatalog';
 

@@ -1,11 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { VisualizerCanvas } from '../../src/components/visualizers/VisualizerCanvas';
-import { TreeVisualizer } from '../../src/components/visualizers/TreeVisualizer';
-import { RecursionVisualizer } from '../../src/components/visualizers/RecursionVisualizer';
-import { ArrayVisualizer } from '../../src/components/visualizers/ArrayVisualizer';
-import { CodeEditorPane } from '../../src/components/CodeEditorPane';
-import type { DetectedScene, RecursionModel, TraceFrame, TreeModel } from '../../src/types/trace';
+import { VisualizerCanvas } from '../../client/components/visualizers/VisualizerCanvas';
+import { TreeVisualizer } from '../../client/components/visualizers/TreeVisualizer';
+import { RecursionVisualizer } from '../../client/components/visualizers/RecursionVisualizer';
+import { ArrayVisualizer } from '../../client/components/visualizers/ArrayVisualizer';
+import { CodeEditorPane } from '../../client/components/CodeEditorPane';
+import type { DetectedScene, RecursionModel, TraceFrame, TreeModel } from '../../client/types/trace';
 
 const sampleFrame: TraceFrame = {
   step: 1,

@@ -1,8 +1,8 @@
 import { runCCppTrace } from '../../server/runners/cCppRunner';
 import { runJavaTrace } from '../../server/runners/javaRunner';
 import { runPythonTraceServer } from '../../server/runners/pythonRunner';
-import { executeInstrumentedJS } from '../../src/engine/jsInstrument';
-import type { SupportedLanguage, TraceResult } from '../../src/types/trace';
+import { executeInstrumentedJS } from '../../client/engine/jsInstrument';
+import type { SupportedLanguage, TraceResult } from '../../client/types/trace';
 
 export async function traceAnyLanguage(
   language: SupportedLanguage,

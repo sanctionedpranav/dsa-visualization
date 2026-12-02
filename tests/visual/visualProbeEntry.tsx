@@ -1,8 +1,8 @@
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import '../../src/index.css';
-import { VisualizerCanvas } from '../../src/components/visualizers/VisualizerCanvas';
-import type { DetectedScene, TraceFrame } from '../../src/types/trace';
+import '../../client/index.css';
+import { VisualizerCanvas } from '../../client/components/visualizers/VisualizerCanvas';
+import type { DetectedScene, TraceFrame } from '../../client/types/trace';
 
 const mountNode = document.getElementById('probe-root')!;
 const root = createRoot(mountNode);

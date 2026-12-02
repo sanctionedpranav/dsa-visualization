@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { compactTraceFrames } from '../src/engine/compactTrace';
-import { executeInstrumentedJS } from '../src/engine/jsInstrument';
-import { detectSceneForFrames, parseVizHints } from '../src/engine/detector';
+import { compactTraceFrames } from '../client/engine/compactTrace';
+import { executeInstrumentedJS } from '../client/engine/jsInstrument';
+import { detectSceneForFrames, parseVizHints } from '../client/engine/detector';
 import { PRESETS } from './fixtures';
 import { runCCppTrace } from '../server/runners/cCppRunner';
 import { runJavaTrace } from '../server/runners/javaRunner';

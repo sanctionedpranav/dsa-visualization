@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
-import { ArrayItemTracker, detectScene, detectSceneForFrames, parseVizHints } from '../../src/engine/detector';
-import type { TraceFrame } from '../../src/types/trace';
+import { ArrayItemTracker, detectScene, detectSceneForFrames, parseVizHints } from '../../client/engine/detector';
+import type { TraceFrame } from '../../client/types/trace';
 
 describe('Unit: Scene Detector, Hint Parser, and Trackers', () => {
   it('parses // @viz and # @viz hints accurately', () => {
