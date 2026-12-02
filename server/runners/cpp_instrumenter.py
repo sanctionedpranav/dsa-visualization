@@ -265,6 +265,7 @@ def build_cpp_runtime_header(trace_path: str, stdout_path: str, max_steps: int):
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <map>
@@ -566,6 +567,60 @@ inline std::string dsa_val(const std::pair<A, B>& pr, HeapMap& heap, IdMap& id_m
     std::string out = "{{\\"kind\\":\\"array\\",\\"items\\":[" + dsa_val(pr.first, heap, id_map, counter) + "," + dsa_val(pr.second, heap, id_map, counter) + "]}}";
     heap[id] = out;
     return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+template <typename T>
+inline std::string dsa_format_output(const T& v, HeapMap& heap, IdMap& id_map, int& counter);
+
+template <typename T>
+inline std::string dsa_format_output(const std::vector<T>& vec, HeapMap& heap, IdMap& id_map, int& counter);
+
+template <typename A, typename B>
+inline std::string dsa_format_output(const std::pair<A, B>& pr, HeapMap& heap, IdMap& id_map, int& counter);
+
+inline std::string dsa_format_output(bool v, HeapMap&, IdMap&, int&) {{
+    return v ? "true" : "false";
+}}
+inline std::string dsa_format_output(char v, HeapMap&, IdMap&, int&) {{
+    return std::string(1, v);
+}}
+inline std::string dsa_format_output(const std::string& v, HeapMap&, IdMap&, int&) {{
+    return v;
+}}
+inline std::string dsa_format_output(const char* v, HeapMap&, IdMap&, int&) {{
+    return v ? std::string(v) : "null";
+}}
+
+template <typename T>
+inline std::string dsa_format_output(const std::vector<T>& vec, HeapMap& heap, IdMap& id_map, int& counter) {{
+    std::string out = "[";
+    for (std::size_t i = 0; i < vec.size() && i < 100; ++i) {{
+        if (i > 0) out += ", ";
+        if constexpr (std::is_same_v<T, std::string>) {{
+            out += json_escape(vec[i]);
+        }} else {{
+            out += dsa_format_output(vec[i], heap, id_map, counter);
+        }}
+    }}
+    out += "]";
+    return out;
+}}
+
+template <typename A, typename B>
+inline std::string dsa_format_output(const std::pair<A, B>& pr, HeapMap& heap, IdMap& id_map, int& counter) {{
+    return "[" + dsa_format_output(pr.first, heap, id_map, counter) + ", " +
+           dsa_format_output(pr.second, heap, id_map, counter) + "]";
+}}
+
+template <typename T>
+inline std::string dsa_format_output(const T& v, HeapMap& heap, IdMap& id_map, int& counter) {{
+    if constexpr (std::is_arithmetic_v<T>) {{
+        std::ostringstream oss;
+        oss << v;
+        return oss.str();
+    }} else {{
+        return dsa_val(v, heap, id_map, counter);
+    }}
 }}
 
 struct State {{
@@ -1153,12 +1208,8 @@ def build_leetcode_main(method_info, stdin_text: str) -> str:
     }}
 """
         post_watch_emit = f'__l += "\\"result\\":" + __dsa::dsa_val(__result, __h, __im, __cnt) + ","; ' + watch_emit
-    elif ret_type.strip() == "bool":
-        call_stmt = f'    auto __result = __sol.{mname}({args_str});\n    std::cout << "Output: " << (__result ? "true" : "false") << "\\n";\n'
-    elif any(k in ret_type for k in ("int", "long", "double", "float", "string")):
-        call_stmt = f'    auto __result = __sol.{mname}({args_str});\n    std::cout << "Output: " << __result << "\\n";\n'
     else:
-        call_stmt = f'    auto __result = __sol.{mname}({args_str});\n    std::cout << "Output: " << __dsa::dsa_val(__result, __h_out, __im_out, __cnt_out) << "\\n";\n'
+        call_stmt = f'    auto __result = __sol.{mname}({args_str});\n    std::cout << "Output: " << __dsa::dsa_format_output(__result, __h_out, __im_out, __cnt_out) << "\\n";\n'
 
     return f"""
 int main() {{

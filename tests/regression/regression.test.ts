@@ -389,4 +389,52 @@ public:
     const revValues = finalScene.linkedLists[0].nodes.map((n) => n.value);
     expect(revValues).toEqual(['5', '4', '3', '2', '1']);
   }, 30000);
+
+  it('REG-16: C++ LeetCode levelOrder returning vector<vector<int>> compiles, outputs [[3], [9, 20], [15, 7]], and animates Tree + Queue', async () => {
+    const code = `/**
+ * Definition for a binary tree node.
+ * struct TreeNode {
+ *     int val;
+ *     TreeNode *left;
+ *     TreeNode *right;
+ *     TreeNode() : val(0), left(nullptr), right(nullptr) {}
+ *     TreeNode(int x) : val(x), left(nullptr), right(nullptr) {}
+ *     TreeNode(int x, TreeNode *left, TreeNode *right) : val(x), left(left), right(right) {}
+ * };
+ */
+class Solution {
+public:
+    vector<vector<int>> levelOrder(TreeNode* root) {
+        vector<vector<int>> bigList;
+        if (root == nullptr) {
+            return bigList;
+        }
+        queue<TreeNode*> q;
+        q.push(root);
+        while (!q.empty()) {
+            int queueSize = q.size();
+            vector<int> smallList;
+            for (int i = 0; i < queueSize; i++) {
+                TreeNode* node = q.front();
+                q.pop();
+                smallList.push_back(node->val);
+                if (node->left != nullptr) {
+                    q.push(node->left);
+                }
+                if (node->right != nullptr) {
+                    q.push(node->right);
+                }
+            }
+            bigList.push_back(smallList);
+        }
+        return bigList;
+    }
+};`;
+    const res = await runCCppTrace('cpp', code, '[3,9,20,null,null,15,7]');
+    expect(res.status).toBe('ok');
+    expect(res.frames[res.frames.length - 1].stdout).toContain('Output: [[3], [9, 20], [15, 7]]');
+    const scenes = detectSceneForFrames(res.frames, [], code);
+    expect(scenes.some((s) => s.trees.length > 0)).toBe(true);
+    expect(scenes.some((s) => s.queues.some((q) => q.name === 'q'))).toBe(true);
+  }, 30000);
 });

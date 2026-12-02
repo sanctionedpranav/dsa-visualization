@@ -28,11 +28,11 @@ export function runPythonTraceServer(
           language: 'python',
           status: 'error',
           truncatedReason: 'TIMEOUT',
-          error: 'Execution timed out (5s limit)',
+          error: 'Execution timed out (15s limit)',
           frames: [],
         });
       }
-    }, 5000);
+    }, 15000);
 
     child.stdout.on('data', (chunk) => {
       stdout += chunk.toString();

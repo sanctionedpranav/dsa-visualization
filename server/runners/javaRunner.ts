@@ -341,7 +341,7 @@ export async function runJavaTrace(
     if (extraFiles.length > 0) {
       const preFiles = extraFiles.filter((f) => !f.endsWith('__DsaLeetCodeMain.java'));
       if (preFiles.length > 0) {
-        await execFileAsync('javac', ['-d', classesDir, ...preFiles], { timeout: 15000 });
+        await execFileAsync('javac', ['-J-Xmx128m', '-d', classesDir, ...preFiles], { timeout: 25000 });
       }
     }
 
@@ -367,7 +367,7 @@ export async function runJavaTrace(
       const filesToCompile = [instPath, ...extraFiles];
       await execFileAsync(
         'javac',
-        ['-cp', compileCp, '-d', classesDir, ...filesToCompile],
+        ['-J-Xmx128m', '-cp', compileCp, '-d', classesDir, ...filesToCompile],
         { timeout: 25000 }
       );
     } catch (err: unknown) {
@@ -406,11 +406,11 @@ export async function runJavaTrace(
         if (!done) {
           done = true;
           truncatedReason = 'TIMEOUT';
-          runtimeErr = 'Execution timed out (5s limit)';
+          runtimeErr = 'Execution timed out (12s limit)';
           child.kill('SIGKILL');
           resolve();
         }
-      }, 5000);
+      }, 12000);
 
       child.stderr.on('data', (chunk) => {
         stderr += chunk.toString();
