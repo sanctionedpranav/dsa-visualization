@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion';
 import type { LinkedListModel } from '../../types/trace';
+import { ZoomPanControls, ZoomPanViewport, useZoomPan } from './ZoomPanControls';
 
 interface Props {
   model: LinkedListModel;
@@ -7,6 +8,8 @@ interface Props {
 
 export function LinkedListVisualizer({ model }: Props) {
   const { name, nodes, hasCycle } = model;
+  const zoomPan = useZoomPan(true);
+  const { fitToView, zoom } = zoomPan;
   const nodeWidth = 86;
   const nodeHeight = 46;
   const gap = 46;
@@ -32,26 +35,32 @@ export function LinkedListVisualizer({ model }: Props) {
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
             Linked List
           </span>
           <h3 className="font-mono text-sm font-semibold">{name}</h3>
         </div>
-        {hasCycle && (
-          <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-xs font-medium text-rose-600 dark:text-rose-300">
-            Cycle detected
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {hasCycle && (
+            <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-xs font-medium text-rose-600 dark:text-rose-300">
+              Cycle detected
+            </span>
+          )}
+          <ZoomPanControls state={zoomPan} />
+        </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <ZoomPanViewport state={zoomPan} maxHeightClass="max-h-[300px]">
         <svg
           role="img"
           aria-label={`Linked list ${name} with ${nodes.length} nodes`}
-          width={totalWidth}
-          height={svgHeight}
+          viewBox={`0 0 ${totalWidth} ${svgHeight}`}
+          preserveAspectRatio="xMinYMid meet"
+          width={fitToView ? undefined : Math.round(totalWidth * zoom)}
+          height={fitToView ? undefined : Math.round(svgHeight * zoom)}
+          style={fitToView ? { width: '100%', height: 'auto', maxWidth: `${totalWidth}px`, maxHeight: '220px' } : undefined}
           className="block"
         >
           <title>{`Linked list ${name}`}</title>
@@ -228,7 +237,7 @@ export function LinkedListVisualizer({ model }: Props) {
             );
           })}
         </svg>
-      </div>
+      </ZoomPanViewport>
     </section>
   );
 }

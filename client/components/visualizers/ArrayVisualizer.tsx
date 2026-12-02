@@ -1,5 +1,6 @@
 import { LayoutGroup, motion } from 'framer-motion';
 import type { ArrayModel } from '../../types/trace';
+import { SlidingWindowBackdrop, SlidingWindowBracket } from './SlidingWindowBracket';
 
 interface Props {
   model: ArrayModel;
@@ -20,6 +21,7 @@ export function ArrayVisualizer({ model, speedMs = 1200 }: Props) {
     comparePair,
     swappedIndices,
     writtenIndex,
+    windowRange = null,
   } = model;
 
   const numericValues = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
@@ -62,6 +64,11 @@ export function ArrayVisualizer({ model, speedMs = 1200 }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          {windowRange && (
+            <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+              <span className="h-2.5 w-2.5 rounded-sm bg-violet-500" /> Window
+            </span>
+          )}
           <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
             <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Compare
           </span>
@@ -152,8 +159,15 @@ export function ArrayVisualizer({ model, speedMs = 1200 }: Props) {
                 )}
               </div>
 
-              {/* Array Bars / Boxes */}
-              <div className="flex items-end" style={{ gap: `${SLOT_GAP}px` }}>
+              {/* Array Bars / Boxes + Sliding Window Backdrop */}
+              <div className="relative flex items-end" style={{ gap: `${SLOT_GAP}px` }}>
+                <SlidingWindowBackdrop
+                  windowRange={windowRange}
+                  slotWidth={SLOT_WIDTH}
+                  slotGap={SLOT_GAP}
+                  itemCount={values.length}
+                  animDuration={animDuration}
+                />
                 {values.map((val, idx) => {
                   const isSwapped =
                     swappedIndices !== null &&
@@ -161,6 +175,8 @@ export function ArrayVisualizer({ model, speedMs = 1200 }: Props) {
                   const isWritten = writtenIndex === idx;
                   const isCompared = comparedIndices.includes(idx);
                   const isHighlighted = highlights.includes(idx);
+                  const inWindow =
+                    windowRange !== null && idx >= windowRange[0] && idx <= windowRange[1];
                   const ptrs = pointersByIndex.get(idx) || [];
 
                   // Minimum 44px height guarantees text is never clipped even for 0 or tiny values
@@ -186,6 +202,9 @@ export function ArrayVisualizer({ model, speedMs = 1200 }: Props) {
                   } else if (isHighlighted) {
                     borderClass = 'border-indigo-500';
                     bgClass = 'bg-indigo-500/20';
+                  } else if (inWindow) {
+                    borderClass = 'border-violet-400/80';
+                    bgClass = 'bg-violet-500/10';
                   }
 
                   return (
@@ -248,6 +267,14 @@ export function ArrayVisualizer({ model, speedMs = 1200 }: Props) {
                   );
                 })}
               </div>
+
+              <SlidingWindowBracket
+                windowRange={windowRange}
+                slotWidth={SLOT_WIDTH}
+                slotGap={SLOT_GAP}
+                itemCount={values.length}
+                animDuration={animDuration}
+              />
             </div>
           </div>
         </LayoutGroup>

@@ -491,4 +491,274 @@ int main() {
     expect(genRes.status).toBe('ok');
     expect(genRes.frames[genRes.frames.length - 1].stdout).toContain('sum=6');
   }, 30000);
+
+  it('REG-18: Python typed LeetCode (List[int], Optional[TreeNode], helper-before-entry) runs without List[int]->int crash or hex addresses', async () => {
+    const pyLevelOrder = `class Solution:
+    def bfs(self, node):
+        pass
+    def levelOrder(self, root: Optional[TreeNode]) -> List[List[int]]:
+        res = []
+        if not root:
+            return res
+        q = deque([root])
+        while q:
+            lvl = []
+            for _ in range(len(q)):
+                node = q.popleft()
+                lvl.append(node.val)
+                if node.left: q.append(node.left)
+                if node.right: q.append(node.right)
+            res.append(lvl)
+        return res`;
+    const res1 = await runPythonTraceServer(pyLevelOrder, '[3,9,20,null,null,15,7]');
+    expect(res1.status).toBe('ok');
+    expect(res1.frames[res1.frames.length - 1].stdout).toContain('Output: [[3], [9, 20], [15, 7]]');
+    const scenes1 = detectSceneForFrames(res1.frames, [], pyLevelOrder);
+    const qItems1 = scenes1.flatMap((s) => s.queues.find((q) => q.name === 'q')?.items ?? []).map(String);
+    expect(qItems1).toContain('9');
+    expect(qItems1).toContain('20');
+
+    const pyTemps = `class Solution:
+    def dailyTemperatures(self, temperatures: List[int]) -> List[int]:
+        res = [0] * len(temperatures)
+        stack = []
+        for i, t in enumerate(temperatures):
+            while stack and t > temperatures[stack[-1]]:
+                prev = stack.pop()
+                res[prev] = i - prev
+            stack.append(i)
+        return res`;
+    const res2 = await runPythonTraceServer(pyTemps, '[73,74,75,71,69,72,76,73]');
+    expect(res2.status).toBe('ok');
+    expect(res2.frames[res2.frames.length - 1].stdout).toContain('Output: [1, 1, 4, 2, 1, 1, 0, 0]');
+  }, 30000);
+
+  it('REG-19: Java and JS LeetCode levelOrder + helper-before-entry show real values in Queue without addresses', async () => {
+    const javaCode = `class Solution {
+    public List<List<Integer>> levelOrder(TreeNode root) {
+        List<List<Integer>> bigList = new ArrayList<>();
+        if (root == null) return bigList;
+        Queue<TreeNode> q = new LinkedList<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            int sz = q.size();
+            List<Integer> smallList = new ArrayList<>();
+            for (int i = 0; i < sz; i++) {
+                TreeNode node = q.poll();
+                smallList.add(node.val);
+                if (node.left != null) q.add(node.left);
+                if (node.right != null) q.add(node.right);
+            }
+            bigList.add(smallList);
+        }
+        return bigList;
+    }
+}`;
+    const jRes = await runJavaTrace(javaCode, '[3,9,20,null,null,15,7]');
+    expect(jRes.status).toBe('ok');
+    expect(jRes.frames[jRes.frames.length - 1].stdout).toContain('Output: [[3], [9, 20], [15, 7]]');
+    const jScenes = detectSceneForFrames(jRes.frames, [], javaCode);
+    const jQItems = jScenes.flatMap((s) => s.queues.find((q) => q.name === 'q')?.items ?? []).map(String);
+    expect(jQItems).toContain('9');
+    expect(jQItems).toContain('20');
+
+    const jsCode = `function helperNodeVal(n) { return n.val; }
+var levelOrder = function(root) {
+  const res = [];
+  if (!root) return res;
+  const q = [root];
+  while (q.length > 0) {
+    const sz = q.length;
+    const lvl = [];
+    for (let i = 0; i < sz; i++) {
+      const node = q.shift();
+      lvl.push(helperNodeVal(node));
+      if (node.left) q.push(node.left);
+      if (node.right) q.push(node.right);
+    }
+    res.push(lvl);
+  }
+  return res;
+};`;
+    const jsRes = executeInstrumentedJS(jsCode, '[3,9,20,null,null,15,7]');
+    expect(jsRes.status).toBe('ok');
+    expect(jsRes.frames[jsRes.frames.length - 1].stdout).toContain('Output: [[3],[9,20],[15,7]]');
+    const jsScenes = detectSceneForFrames(jsRes.frames, [], jsCode);
+    const jsQItems = jsScenes.flatMap((s) => s.queues.find((q) => q.name === 'q')?.items ?? []).map(String);
+    expect(jsQItems).toContain('9');
+    expect(jsQItems).toContain('20');
+  }, 30000);
+
+  it('REG-20: High-impact visualizers (HashMap, 2D DP Grid, PriorityQueue Heap, Graph) detect across C++, Python, Java, JS', async () => {
+    const cppCode = `#include <iostream>
+#include <vector>
+#include <unordered_map>
+#include <queue>
+using namespace std;
+int main() {
+    unordered_map<int, int> seen;
+    seen[2] = 0;
+    seen[7] = 1;
+    vector<vector<int>> dp(2, vector<int>(2, 0));
+    dp[0][0] = 1;
+    dp[1][1] = 2;
+    priority_queue<int> pq;
+    pq.push(3);
+    pq.push(9);
+    pq.push(5);
+    cout << pq.top() << endl;
+    return 0;
+}`;
+    const cppRes = await runCCppTrace('cpp', cppCode, '');
+    expect(cppRes.status).toBe('ok');
+    const cppScenes = detectSceneForFrames(cppRes.frames, [], cppCode);
+    expect(cppScenes.some((s) => (s.maps?.length ?? 0) > 0 && s.maps![0].name === 'seen')).toBe(true);
+    expect(cppScenes.some((s) => (s.grids?.length ?? 0) > 0 && s.grids![0].name === 'dp')).toBe(true);
+    expect(
+      cppScenes.some((s) => (s.heaps?.length ?? 0) > 0 && s.heaps![0].name === 'pq' && s.heaps![0].root?.value === '9')
+    ).toBe(true);
+
+    const pyGraph = `from collections import deque
+adj = {0: [1, 2], 1: [2], 2: []}
+q = deque([0])
+visited = {0}
+while q:
+    u = q.popleft()
+    for v in adj[u]:
+        if v not in visited:
+            visited.add(v)
+            q.append(v)
+print(len(visited))`;
+    const pyRes = await runPythonTraceServer(pyGraph, '');
+    expect(pyRes.status).toBe('ok');
+    const pyScenes = detectSceneForFrames(pyRes.frames, [], pyGraph);
+    expect(pyScenes.some((s) => (s.graphs?.length ?? 0) > 0 && s.graphs![0].edges.length === 3)).toBe(true);
+    expect(pyScenes.some((s) => (s.sets?.length ?? 0) > 0 && s.sets![0].name === 'visited')).toBe(true);
+
+    const jsMapCode = `const mp = new Map();
+mp.set('x', 10);
+mp.set('y', 20);
+console.log(mp.get('y'));`;
+    const jsRes = executeInstrumentedJS(jsMapCode, '');
+    expect(jsRes.status).toBe('ok');
+    const jsScenes = detectSceneForFrames(jsRes.frames, [], jsMapCode);
+    expect(jsScenes.some((s) => (s.maps?.length ?? 0) > 0 && s.maps![0].entries.length === 2)).toBe(true);
+
+    const javaCode = `import java.util.*;
+public class Main {
+    public static void main(String[] args) {
+        Map<String, Integer> mp = new HashMap<>();
+        mp.put("k1", 5);
+        PriorityQueue<Integer> pq = new PriorityQueue<>();
+        pq.add(10);
+        pq.add(2);
+        System.out.println(pq.peek());
+    }
+}`;
+    const javaRes = await runJavaTrace(javaCode, '');
+    expect(javaRes.status).toBe('ok');
+    const javaScenes = detectSceneForFrames(javaRes.frames, [], javaCode);
+    expect(javaScenes.some((s) => (s.maps?.length ?? 0) > 0 && s.maps![0].name === 'mp')).toBe(true);
+    expect(javaScenes.some((s) => (s.heaps?.length ?? 0) > 0 && s.heaps![0].name === 'pq')).toBe(true);
+  }, 30000);
+
+  it('REG-21: Sliding window brackets detect windowRange across C++, Python, Java, and JS traces', async () => {
+    const cppWindow = `#include <iostream>
+#include <vector>
+using namespace std;
+int main() {
+    vector<int> nums = {1, 8, 6, 2, 5};
+    int left = 0, right = 4, best = 0;
+    while (left < right) {
+        int cur = min(nums[left], nums[right]) * (right - left);
+        if (cur > best) best = cur;
+        if (nums[left] < nums[right]) left++;
+        else right--;
+    }
+    cout << best << endl;
+    return 0;
+}`;
+    const cppRes = await runCCppTrace('cpp', cppWindow, '');
+    expect(cppRes.status).toBe('ok');
+    const cppScenes = detectSceneForFrames(cppRes.frames, [], cppWindow);
+    expect(
+      cppScenes.some((s) => s.arrays.some((a) => a.name === 'nums' && a.windowRange?.[0] === 0 && a.windowRange?.[1] === 4))
+    ).toBe(true);
+
+    const pyStrWindow = `s = "pwwkew"
+left = 0
+seen = set()
+best = 0
+for right in range(len(s)):
+    while s[right] in seen:
+        seen.remove(s[left])
+        left += 1
+    seen.add(s[right])
+    best = max(best, right - left + 1)
+print(best)`;
+    const pyRes = await runPythonTraceServer(pyStrWindow, '');
+    expect(pyRes.status).toBe('ok');
+    const pyScenes = detectSceneForFrames(pyRes.frames, [], pyStrWindow);
+    expect(
+      pyScenes.some((s) => s.strings.some((st) => st.name === 's' && st.windowRange && st.windowRange[1] >= 2))
+    ).toBe(true);
+
+    const jsWindow = `const nums = [2, 1, 5, 1, 3];
+let left = 0, sum = 0, best = 0;
+for (let right = 0; right < nums.length; right++) {
+  sum += nums[right];
+  if (right - left + 1 > 3) { sum -= nums[left]; left++; }
+  if (sum > best) best = sum;
+}
+console.log(best);`;
+    const jsRes = executeInstrumentedJS(jsWindow, '');
+    expect(jsRes.status).toBe('ok');
+    const jsScenes = detectSceneForFrames(jsRes.frames, [], jsWindow);
+    expect(
+      jsScenes.some((s) => s.arrays.some((a) => a.name === 'nums' && a.windowRange?.[0] === 0 && a.windowRange?.[1] === 2))
+    ).toBe(true);
+
+    const javaWindow = `public class Main {
+    public static void main(String[] args) {
+        int[] nums = {3, 4, 7, 2, 1};
+        int l = 1, r = 3;
+        System.out.println(nums[l] + nums[r]);
+    }
+}`;
+    const javaRes = await runJavaTrace(javaWindow, '');
+    expect(javaRes.status).toBe('ok');
+    const javaScenes = detectSceneForFrames(javaRes.frames, [], javaWindow);
+    expect(
+      javaScenes.some((s) => s.arrays.some((a) => a.name === 'nums' && a.windowRange?.[0] === 1 && a.windowRange?.[1] === 3))
+    ).toBe(true);
+  }, 30000);
+
+  it('REG-22: Java LeetCode LinkedList partition runs cleanly with java language selected and animates LinkedList', async () => {
+    const javaPartition = `class Solution {
+    public ListNode partition(ListNode head, int x) {
+        ListNode left = new ListNode(0);
+        ListNode right = new ListNode(0);
+        ListNode lTail = left;
+        ListNode rTail = right;
+        while(head != null){
+            if(head.val < x){
+                lTail.next = head;
+                lTail = lTail.next;
+            } else {
+                rTail.next = head;
+                rTail = rTail.next;
+            }
+            head = head.next;
+        }
+        rTail.next = null;
+        lTail.next = right.next;
+        return left.next;
+    }
+}`;
+    const res = await runJavaTrace(javaPartition, '[1,4,3,2,5,2]\n3');
+    expect(res.status).toBe('ok');
+    expect(res.frames[res.frames.length - 1].stdout).toContain('Output: [1, 2, 2, 4, 3, 5]');
+    const scenes = detectSceneForFrames(res.frames, [], javaPartition);
+    expect(scenes.some((s) => s.linkedLists.length > 0)).toBe(true);
+  }, 30000);
 });

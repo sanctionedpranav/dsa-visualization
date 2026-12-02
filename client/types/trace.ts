@@ -22,11 +22,12 @@ export type QuestionType =
   | 'stack'
   | 'queue'
   | 'tree'
+  | 'graph'
   | 'recursion'
   | 'math';
 
 export interface VizHint {
-  kind: 'array' | 'string' | 'linked-list' | 'stack' | 'queue' | 'tree' | 'math';
+  kind: 'array' | 'string' | 'linked-list' | 'stack' | 'queue' | 'tree' | 'graph' | 'map' | 'set' | 'grid' | 'heap' | 'math';
   varName: string;
 }
 
@@ -58,6 +59,7 @@ export interface ArrayModel {
   comparePair: [number, number] | null;
   swappedIndices: [number, number] | null;
   writtenIndex: number | null;
+  windowRange?: [number, number] | null;
 }
 
 export interface StackModel {
@@ -97,9 +99,18 @@ export interface TreeNodeDatum {
   side?: 'left' | 'right' | 'child';
   pointers: string[];
   highlighted: boolean;
+  visitState?: 'visiting' | 'queued' | 'visited';
   status?: 'active' | 'returned' | 'returning' | 'default';
   returnLabel?: string;
 }
+
+export interface ConditionCallout {
+  expression: string;
+  evaluated: string;
+  result: boolean;
+}
+
+export type StepMarkerKind = 'swap' | 'write' | 'push' | 'pop' | 'return' | 'normal';
 
 export interface TreeModel {
   id: string;
@@ -172,6 +183,72 @@ export interface MathModel {
   history: string[];
 }
 
+export interface HashMapEntryModel {
+  key: string;
+  value: string;
+  isNew?: boolean;
+  changed?: boolean;
+}
+
+export interface HashMapModel {
+  id: string;
+  name: string;
+  typeName?: string;
+  entries: HashMapEntryModel[];
+}
+
+export interface HashSetItemModel {
+  value: string;
+  isNew?: boolean;
+}
+
+export interface HashSetModel {
+  id: string;
+  name: string;
+  typeName?: string;
+  items: HashSetItemModel[];
+}
+
+export interface GridModel {
+  id: string;
+  name: string;
+  rows: TracePrimitive[][];
+  activeCell: [number, number] | null;
+  changedCells: Array<[number, number]>;
+  readCells: Array<[number, number]>;
+}
+
+export interface HeapModel {
+  id: string;
+  name: string;
+  typeName?: string;
+  items: TracePrimitive[];
+  root: TreeNodeDatum | null;
+  activeIndices: number[];
+}
+
+export interface GraphNodeModel {
+  id: string;
+  label: string;
+  highlighted?: boolean;
+  visited?: boolean;
+}
+
+export interface GraphEdgeModel {
+  from: string;
+  to: string;
+  weight?: string;
+}
+
+export interface GraphModel {
+  id: string;
+  name: string;
+  directed: boolean;
+  weighted: boolean;
+  nodes: GraphNodeModel[];
+  edges: GraphEdgeModel[];
+}
+
 export interface DetectedScene {
   arrays: ArrayModel[];
   strings: StringModel[];
@@ -179,9 +256,15 @@ export interface DetectedScene {
   queues: QueueModel[];
   linkedLists: LinkedListModel[];
   trees: TreeModel[];
+  maps?: HashMapModel[];
+  sets?: HashSetModel[];
+  grids?: GridModel[];
+  heaps?: HeapModel[];
+  graphs?: GraphModel[];
   recursion: RecursionModel | null;
   math: MathModel | null;
   actionSummary: string[];
   stepDescription?: string;
   sourceLine?: string;
+  conditionCallout?: ConditionCallout | null;
 }

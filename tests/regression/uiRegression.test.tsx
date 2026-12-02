@@ -144,7 +144,7 @@ describe('Regression Suite: UI Layout, Non-Overlapping Call Stack & Controls', (
     expect(screen.getByText('↩RET')).toBeInTheDocument();
   });
 
-  it('UI-REG-05: CodeEditorPane excludes removed presets dropdown & Graph option while exposing Question Type', () => {
+  it('UI-REG-05: CodeEditorPane excludes removed presets dropdown while exposing Question Type with Graph', () => {
     render(
       <CodeEditorPane
         language="javascript"
@@ -171,10 +171,11 @@ describe('Regression Suite: UI Layout, Non-Overlapping Call Stack & Controls', (
       'stack',
       'queue',
       'tree',
+      'graph',
       'recursion',
       'math',
     ]);
-    expect(optionValues).not.toContain('graph');
+    expect(optionValues).toContain('graph');
   });
 
   it('UI-REG-06: ArrayVisualizer keeps bar min-height >= 44px even when value is 0', () => {

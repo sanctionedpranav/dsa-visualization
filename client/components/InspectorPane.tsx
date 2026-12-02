@@ -2,6 +2,7 @@ import { isTraceRef, type HeapEntry, type TraceFrame, type TraceValue } from '..
 
 interface Props {
   frame: TraceFrame | undefined;
+  prevFrame?: TraceFrame;
 }
 
 function formatTraceValue(val: TraceValue, heap: Record<string, HeapEntry>, depth = 0): string {
@@ -38,10 +39,18 @@ function formatTraceValue(val: TraceValue, heap: Record<string, HeapEntry>, dept
   return String(val);
 }
 
-export function InspectorPane({ frame }: Props) {
+export function InspectorPane({ frame, prevFrame }: Props) {
   const stack = frame?.stack ?? [];
   const heap = frame?.heap ?? {};
   const topLocals = stack.length > 0 ? stack[stack.length - 1].locals : {};
+  const prevStack = prevFrame?.stack ?? [];
+  const prevHeap = prevFrame?.heap ?? {};
+  const sameTopFrame =
+    prevFrame !== undefined &&
+    prevStack.length === stack.length &&
+    stack.length > 0 &&
+    prevStack[prevStack.length - 1].fn === stack[stack.length - 1].fn;
+  const prevTopLocals = sameTopFrame ? prevStack[prevStack.length - 1].locals : undefined;
   const stdout = frame?.stdout ?? '';
 
   return (
@@ -82,12 +91,53 @@ export function InspectorPane({ frame }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(topLocals).map(([name, val]) => (
-                  <tr key={name} className="border-b last:border-b-0" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <td className="px-2.5 py-1 font-semibold text-indigo-600 dark:text-indigo-300">{name}</td>
-                    <td className="px-2.5 py-1 break-all">{formatTraceValue(val, heap)}</td>
-                  </tr>
-                ))}
+                {Object.entries(topLocals).map(([name, val]) => {
+                  const curText = formatTraceValue(val, heap);
+                  const hadPrev = prevTopLocals !== undefined && name in prevTopLocals;
+                  const prevText = hadPrev ? formatTraceValue(prevTopLocals[name], prevHeap) : undefined;
+                  const isChanged = prevText !== undefined && prevText !== curText;
+                  const isNew = prevTopLocals !== undefined && !hadPrev;
+
+                  return (
+                    <tr
+                      key={name}
+                      className={`border-b last:border-b-0 transition-colors ${
+                        isChanged
+                          ? 'bg-amber-500/10'
+                          : isNew
+                            ? 'bg-emerald-500/10'
+                            : ''
+                      }`}
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <td className="px-2.5 py-1 font-semibold text-indigo-600 dark:text-indigo-300">
+                        {name}
+                      </td>
+                      <td className="px-2.5 py-1 break-all">
+                        {isChanged ? (
+                          <span className="inline-flex flex-wrap items-center gap-1">
+                            <span className="line-through opacity-55">{prevText}</span>
+                            <span aria-hidden="true" className="text-amber-600 dark:text-amber-400">
+                              →
+                            </span>
+                            <span className="font-semibold text-amber-700 dark:text-amber-300">
+                              {curText}
+                            </span>
+                          </span>
+                        ) : isNew ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              new
+                            </span>
+                            <span>{curText}</span>
+                          </span>
+                        ) : (
+                          curText
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

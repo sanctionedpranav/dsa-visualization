@@ -117,7 +117,7 @@ public class __DsaRt {
             if (f.isInfinite()) return f > 0 ? "\"Infinity\"" : "\"-Infinity\"";
             return String.valueOf(f);
         }
-        if (val instanceof Character || val instanceof String) {
+        if (val instanceof Character || val instanceof CharSequence) {
             return jsonStr(String.valueOf(val));
         }
 
@@ -176,6 +176,8 @@ public class __DsaRt {
                      .append(serializeVal(e.getValue(), heap, idMap, counter)).append("]");
             }
             entry.append("]}");
+        } else if (cls.getName().startsWith("java.") || cls.getName().startsWith("javax.")) {
+            return jsonStr(String.valueOf(val));
         } else {
             entry.append("{\"kind\":\"object\",\"typeName\":").append(jsonStr(cls.getSimpleName())).append(",\"fields\":{");
             boolean first = true;

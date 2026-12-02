@@ -1,8 +1,18 @@
 import {
   isTraceRef,
   type ArrayModel,
+  type ConditionCallout,
   type DetectedScene,
+  type GraphEdgeModel,
+  type GraphModel,
+  type GraphNodeModel,
+  type GridModel,
+  type HashMapEntryModel,
+  type HashMapModel,
+  type HashSetItemModel,
+  type HashSetModel,
   type HeapEntry,
+  type HeapModel,
   type LinkedListModel,
   type LinkedListNodeModel,
   type MathBitsVisual,
@@ -66,6 +76,9 @@ const POINTER_NAMES = new Set([
 
 const STACK_NAME_RE = /^(st|stk|stack|callstack|parens)$/i;
 const QUEUE_NAME_RE = /^(q|que|queue|deque)$/i;
+const HEAP_NAME_RE = /^(pq|heap|min_?heap|max_?heap|priority_?queue)$/i;
+const GRID_NAME_RE = /^(dp|grid|board|matrix|mat|memo|table|dist|cost|maze|dungeon|triangle|visited|vis)$/i;
+const GRAPH_NAME_RE = /^(adj|adj_?list|adj_?mat|graph|edges)$/i;
 const SIEVE_NAME_RE = /^(is_?prime|primes?|sieve)$/i;
 
 function extractStringStackVarNames(code: string): Set<string> {
@@ -213,9 +226,29 @@ function extractLineArrayAccesses(
   return { indices, isComparison };
 }
 
+function detectWindowRange(pointers: ArrayModel['pointers']): [number, number] | null {
+  const ptrByLowName = new Map(pointers.map((p) => [p.name.toLowerCase(), p.index]));
+  for (const [loName, hiName] of [
+    ['left', 'right'],
+    ['l', 'r'],
+    ['start', 'end'],
+    ['low', 'high'],
+    ['lo', 'hi'],
+    ['beg', 'end'],
+    ['win_start', 'win_end'],
+  ]) {
+    const loIdx = ptrByLowName.get(loName);
+    const hiIdx = ptrByLowName.get(hiName);
+    if (loIdx !== undefined && hiIdx !== undefined && loIdx <= hiIdx) {
+      return [loIdx, hiIdx];
+    }
+  }
+  return null;
+}
+
 export function parseVizHints(code: string): VizHint[] {
   const hints: VizHint[] = [];
-  const re = /(?:\/\/|#)\s*@viz\s+(array|string|linked-list|stack|queue|tree|math)\s+([A-Za-z_][A-Za-z0-9_]*)/g;
+  const re = /(?:\/\/|#)\s*@viz\s+(array|string|linked-list|stack|queue|tree|graph|map|set|grid|heap|math)\s+([A-Za-z_][A-Za-z0-9_]*)/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(code)) !== null) {
     hints.push({
@@ -311,6 +344,331 @@ function resolveCollectionItems(
     out.push(resolved);
   }
   return out;
+}
+
+function formatShortValue(val: TraceValue | undefined, heap: Record<string, HeapEntry>): string {
+  if (val === undefined) return 'undefined';
+  if (val === null) return 'null';
+  if (typeof val === 'object') {
+    if ('kind' in val && val.kind === 'undefined') return 'undefined';
+    if ('ref' in val) {
+      const entry = heap[val.ref];
+      if (!entry) return val.ref;
+      if (entry.kind === 'object') {
+        return `${entry.typeName}(${extractNodeValue(entry.fields)})`;
+      }
+      if (entry.kind === 'array') {
+        const preview = entry.items
+          .slice(0, 6)
+          .map((it) => (isPrimitive(it) ? String(it) : isTraceRef(it) ? formatShortValue(it, heap) : '•'))
+          .join(', ');
+        return `[${preview}${entry.items.length > 6 ? ', …' : ''}]`;
+      }
+      if (entry.kind === 'map') return `{…${entry.entries.length}}`;
+      if (entry.kind === 'set') return `Set(${entry.items.length})`;
+    }
+    return '•';
+  }
+  if (typeof val === 'string' && /^0x[0-9a-f]{4,}$/i.test(val)) {
+    const obj = heap[`p_${val}`] ?? heap[val];
+    if (obj?.kind === 'object') return `${obj.typeName}(${extractNodeValue(obj.fields)})`;
+  }
+  return String(val);
+}
+
+function extract2DAccesses(
+  sourceLine: string | undefined,
+  varName: string,
+  rows: TracePrimitive[][],
+  locals: Record<string, TraceValue>
+): Array<[number, number]> {
+  if (!sourceLine) return [];
+  const escaped = varName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\b${escaped}\\s*\\[\\s*([^\\]]+)\\s*\\]\\s*\\[\\s*([^\\]]+)\\s*\\]`, 'g');
+  const cells: Array<[number, number]> = [];
+  const seen = new Set<string>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(sourceLine)) !== null) {
+    const r = evalSimpleIndexExpr(m[1], locals);
+    const c = evalSimpleIndexExpr(m[2], locals);
+    if (
+      r !== null &&
+      c !== null &&
+      r >= 0 &&
+      r < rows.length &&
+      c >= 0 &&
+      c < rows[r].length
+    ) {
+      const key = `${r},${c}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        cells.push([r, c]);
+      }
+    }
+  }
+  return cells;
+}
+
+function buildHeapTree(
+  items: TracePrimitive[],
+  heapId: string,
+  activeIndices: Set<number>
+): TreeNodeDatum | null {
+  if (items.length === 0) return null;
+  const maxNodes = Math.min(items.length, 31);
+  const buildNode = (idx: number, side?: 'left' | 'right'): TreeNodeDatum => {
+    const children: TreeNodeDatum[] = [];
+    const leftIdx = 2 * idx + 1;
+    const rightIdx = 2 * idx + 2;
+    if (leftIdx < maxNodes) children.push(buildNode(leftIdx, 'left'));
+    if (rightIdx < maxNodes) children.push(buildNode(rightIdx, 'right'));
+    const isActive = activeIndices.has(idx);
+    return {
+      id: `${heapId}_h${idx}`,
+      value: String(items[idx]),
+      children,
+      side,
+      pointers: idx === 0 ? ['top'] : [],
+      highlighted: isActive,
+      visitState: isActive ? 'visiting' : undefined,
+    };
+  };
+  return buildNode(0);
+}
+
+function collectGraphNodeStates(
+  locals: Record<string, TraceValue>,
+  heap: Record<string, HeapEntry>
+): { highlighted: Set<string>; visited: Set<string> } {
+  const highlighted = new Set<string>();
+  const visited = new Set<string>();
+
+  for (const [name, val] of Object.entries(locals)) {
+    if (
+      /^(u|v|node|cur|curr|src|start|target|dst|next_?node)$/i.test(name) &&
+      (typeof val === 'number' || typeof val === 'string')
+    ) {
+      highlighted.add(String(val));
+    }
+    if (!isTraceRef(val)) continue;
+    const entry = heap[val.ref];
+    if (!entry) continue;
+    const lower = name.toLowerCase();
+    const typeLow = (entry.typeName || '').toLowerCase();
+    if (
+      entry.kind === 'array' &&
+      (QUEUE_NAME_RE.test(name) || STACK_NAME_RE.test(name) || typeLow.includes('queue') || typeLow.includes('deque'))
+    ) {
+      for (const item of entry.items) {
+        if (isPrimitive(item) && item !== null) highlighted.add(String(item));
+      }
+    } else if (entry.kind === 'set' && /^(visited|vis|seen)$/i.test(lower)) {
+      for (const item of entry.items) {
+        if (isPrimitive(item) && item !== null) visited.add(String(item));
+      }
+    } else if (entry.kind === 'array' && /^(visited|vis|seen)$/i.test(lower)) {
+      entry.items.forEach((it, idx) => {
+        if (it === true || (typeof it === 'number' && it > 0)) {
+          visited.add(String(idx));
+        }
+      });
+    }
+  }
+
+  return { highlighted, visited };
+}
+
+function buildGraphModel(
+  varName: string,
+  refId: string,
+  entry: HeapEntry,
+  heap: Record<string, HeapEntry>,
+  locals: Record<string, TraceValue>,
+  claimedHeapIds: Set<string>
+): GraphModel | null {
+  if (entry.kind !== 'map' && entry.kind !== 'array') return null;
+
+  const nodeOrder: string[] = [];
+  const nodeSet = new Set<string>();
+  const rawEdges: GraphEdgeModel[] = [];
+  let weighted = false;
+  const toClaim: string[] = [refId];
+
+  const ensureNode = (id: string) => {
+    if (!nodeSet.has(id)) {
+      nodeSet.add(id);
+      nodeOrder.push(id);
+    }
+  };
+
+  if (entry.kind === 'map') {
+    for (const [uKey, nbrVal] of entry.entries) {
+      const u = String(uKey);
+      ensureNode(u);
+      if (isTraceRef(nbrVal)) {
+        const nbrEntry = heap[nbrVal.ref];
+        if (nbrEntry?.kind === 'array' || nbrEntry?.kind === 'set') {
+          toClaim.push(nbrVal.ref);
+          for (const item of nbrEntry.items) {
+            if (isPrimitive(item) && item !== null) {
+              const v = String(item);
+              ensureNode(v);
+              rawEdges.push({ from: u, to: v });
+            } else if (isTraceRef(item)) {
+              const sub = heap[item.ref];
+              if (sub?.kind === 'array' && sub.items.length >= 2) {
+                const v = formatShortValue(sub.items[0], heap);
+                const w = formatShortValue(sub.items[1], heap);
+                ensureNode(v);
+                rawEdges.push({ from: u, to: v, weight: w });
+                weighted = true;
+              } else if (sub?.kind === 'object') {
+                const targetVal = sub.fields.to ?? sub.fields.node ?? sub.fields.v ?? sub.fields.val;
+                if (targetVal !== undefined) {
+                  const v = formatShortValue(targetVal, heap);
+                  const wVal = sub.fields.weight ?? sub.fields.w ?? sub.fields.cost ?? sub.fields.dist;
+                  const weight = wVal !== undefined ? formatShortValue(wVal, heap) : undefined;
+                  if (weight !== undefined) weighted = true;
+                  ensureNode(v);
+                  rawEdges.push({ from: u, to: v, ...(weight !== undefined ? { weight } : {}) });
+                }
+              }
+            }
+          }
+        }
+      } else if (isPrimitive(nbrVal) && nbrVal !== null && nbrVal !== false) {
+        const v = String(nbrVal);
+        ensureNode(v);
+        rawEdges.push({ from: u, to: v });
+      }
+    }
+  } else {
+    // entry.kind === 'array'
+    const rowRefs: Array<{ arr: Extract<HeapEntry, { kind: 'array' }>; id: string }> = [];
+    for (const item of entry.items) {
+      if (!isTraceRef(item)) return null;
+      const sub = heap[item.ref];
+      if (!sub || sub.kind !== 'array') return null;
+      rowRefs.push({ arr: sub, id: item.ref });
+      toClaim.push(item.ref);
+    }
+    if (rowRefs.length === 0) return null;
+
+    const allPrimRows = rowRefs.map((r) => resolveCollectionItems(r.arr.items, heap, false));
+    const isSquareMatrix =
+      rowRefs.length >= 2 &&
+      allPrimRows.every(
+        (r) => r !== null && r.length === rowRefs.length && r.every((c) => typeof c === 'number')
+      ) &&
+      (/mat/i.test(varName) ||
+        (rowRefs.length >= 3 &&
+          allPrimRows.every((r) => r!.every((c) => c === 0 || c === 1 || c === -1))));
+
+    const isEdgeList = /^edges$/i.test(varName);
+
+    if (isSquareMatrix) {
+      for (let r = 0; r < allPrimRows.length; r++) ensureNode(String(r));
+      const allZeroOne = allPrimRows.every((r) => r!.every((c) => c === 0 || c === 1));
+      for (let r = 0; r < allPrimRows.length; r++) {
+        const row = allPrimRows[r]!;
+        for (let c = 0; c < row.length; c++) {
+          const val = Number(row[c]);
+          if (val > 0 && !(r === c && val === 0)) {
+            rawEdges.push({
+              from: String(r),
+              to: String(c),
+              ...(allZeroOne ? {} : { weight: String(val) }),
+            });
+            if (!allZeroOne) weighted = true;
+          }
+        }
+      }
+    } else if (isEdgeList) {
+      for (const row of allPrimRows) {
+        if (!row || row.length < 2 || row.length > 3) return null;
+        const u = String(row[0]);
+        const v = String(row[1]);
+        ensureNode(u);
+        ensureNode(v);
+        if (row.length === 3) {
+          weighted = true;
+          rawEdges.push({ from: u, to: v, weight: String(row[2]) });
+        } else {
+          rawEdges.push({ from: u, to: v });
+        }
+      }
+    } else {
+      for (let u = 0; u < rowRefs.length; u++) {
+        const uStr = String(u);
+        ensureNode(uStr);
+        for (const nbr of rowRefs[u].arr.items) {
+          if (isPrimitive(nbr) && nbr !== null) {
+            const vStr = String(nbr);
+            ensureNode(vStr);
+            rawEdges.push({ from: uStr, to: vStr });
+          } else if (isTraceRef(nbr)) {
+            const sub = heap[nbr.ref];
+            if (sub?.kind === 'array' && sub.items.length >= 2) {
+              const vStr = formatShortValue(sub.items[0], heap);
+              const wStr = formatShortValue(sub.items[1], heap);
+              ensureNode(vStr);
+              rawEdges.push({ from: uStr, to: vStr, weight: wStr });
+              weighted = true;
+            } else if (sub?.kind === 'object') {
+              const targetVal = sub.fields.to ?? sub.fields.node ?? sub.fields.v ?? sub.fields.val;
+              if (targetVal !== undefined) {
+                const vStr = formatShortValue(targetVal, heap);
+                const wVal = sub.fields.weight ?? sub.fields.w ?? sub.fields.cost ?? sub.fields.dist;
+                const weight = wVal !== undefined ? formatShortValue(wVal, heap) : undefined;
+                if (weight !== undefined) weighted = true;
+                ensureNode(vStr);
+                rawEdges.push({ from: uStr, to: vStr, ...(weight !== undefined ? { weight } : {}) });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (nodeOrder.length === 0 || nodeOrder.length > 40) return null;
+
+  // Detect symmetry: if every (u->v, w) also appears as (v->u, w), treat graph as undirected
+  const edgeKey = (e: GraphEdgeModel) => `${e.from}→${e.to}:${e.weight ?? ''}`;
+  const revKey = (e: GraphEdgeModel) => `${e.to}→${e.from}:${e.weight ?? ''}`;
+  const edgeKeySet = new Set(rawEdges.map(edgeKey));
+  const isSymmetric =
+    rawEdges.length > 0 && rawEdges.every((e) => e.from === e.to || edgeKeySet.has(revKey(e)));
+
+  const edges: GraphEdgeModel[] = [];
+  const seenEdge = new Set<string>();
+  for (const e of rawEdges) {
+    const key = isSymmetric
+      ? [e.from, e.to].sort().join('--') + `:${e.weight ?? ''}`
+      : edgeKey(e);
+    if (seenEdge.has(key)) continue;
+    seenEdge.add(key);
+    edges.push(e);
+  }
+
+  const { highlighted, visited } = collectGraphNodeStates(locals, heap);
+  const nodes: GraphNodeModel[] = nodeOrder.map((id) => ({
+    id,
+    label: id,
+    highlighted: highlighted.has(id),
+    visited: !highlighted.has(id) && visited.has(id),
+  }));
+
+  for (const id of toClaim) claimedHeapIds.add(id);
+
+  return {
+    id: refId,
+    name: varName,
+    directed: !isSymmetric,
+    weighted,
+    nodes,
+    edges,
+  };
 }
 
 function formatStackValueShort(val: TraceValue | undefined, heap: Record<string, HeapEntry>): string | null {
@@ -741,6 +1099,404 @@ function detectModuloVisual(
   return null;
 }
 
+class TreeVisitTracker {
+  private seenNodes = new Set<string>();
+
+  computeStates(
+    locals: Record<string, TraceValue>,
+    heap: Record<string, HeapEntry>,
+    stack: StackFrame[]
+  ): { visiting: Set<string>; queued: Set<string>; visited: Set<string> } {
+    const queued = new Set<string>();
+    const visiting = new Set<string>();
+
+    const topFn = stack.length > 0 ? stack[stack.length - 1].fn : '<module>';
+    const inActiveTraversalFn = topFn !== '<module>' && topFn !== '<leetcode_driver>' && topFn !== 'main';
+    const nonDriverUserFrames = stack.filter(
+      (sf) => sf.fn !== '<module>' && sf.fn !== '<leetcode_driver>' && sf.fn !== 'main'
+    );
+    const activeLocals = nonDriverUserFrames.length > 0 ? nonDriverUserFrames[nonDriverUserFrames.length - 1].locals : locals;
+
+    for (const [name, val] of Object.entries(locals)) {
+      if (!isTraceRef(val)) continue;
+      const entry = heap[val.ref];
+      if (entry?.kind === 'array') {
+        const typeLow = (entry.typeName || '').toLowerCase();
+        const isContainer =
+          STACK_NAME_RE.test(name) ||
+          QUEUE_NAME_RE.test(name) ||
+          typeLow.includes('queue') ||
+          typeLow.includes('deque') ||
+          typeLow.includes('stack');
+        if (isContainer) {
+          for (const item of entry.items) {
+            if (isTraceRef(item) && isTreeNode(heap[item.ref])) {
+              queued.add(item.ref);
+            } else if (typeof item === 'string' && /^0x[0-9a-f]{4,}$/i.test(item)) {
+              const id = heap[`p_${item}`] ? `p_${item}` : item;
+              if (isTreeNode(heap[id])) queued.add(id);
+            }
+          }
+        }
+      }
+    }
+
+    for (const [name, val] of Object.entries(activeLocals)) {
+      if (!isTraceRef(val) || !isTreeNode(heap[val.ref])) continue;
+      if (/^__arg_\d+$/.test(name) || name === 'tree') continue;
+      const isRootName = name === 'root';
+      const hasQueueOrOtherTraversalPtr =
+        queued.size > 0 ||
+        Object.keys(activeLocals).some((k) => k !== 'root' && k !== 'tree' && isTraceRef(activeLocals[k]) && isTreeNode(heap[(activeLocals[k] as { ref: string }).ref]));
+      // Only treat `root` as visiting when recursively traversing (no root-level queue) or non-root pointer (`node`, `curr`, `cur`)
+      if (!isRootName || (inActiveTraversalFn && nonDriverUserFrames.length >= 2 && !hasQueueOrOtherTraversalPtr)) {
+        visiting.add(val.ref);
+      }
+    }
+
+    for (const id of queued) this.seenNodes.add(id);
+    for (const id of visiting) this.seenNodes.add(id);
+
+    const visited = new Set<string>();
+    for (const id of this.seenNodes) {
+      if (!visiting.has(id) && !queued.has(id)) {
+        visited.add(id);
+      }
+    }
+    return { visiting, queued, visited };
+  }
+}
+
+function extractBranchConditionExpr(sourceLine: string | undefined): string | null {
+  if (!sourceLine) return null;
+  const line = sourceLine.trim();
+
+  // for (init; cond; update)
+  const forMatch = line.match(/^for\s*\(/);
+  if (forMatch) {
+    const startIdx = line.indexOf('(');
+    let depth = 0;
+    let closeIdx = -1;
+    for (let i = startIdx; i < line.length; i++) {
+      if (line[i] === '(') depth++;
+      else if (line[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          closeIdx = i;
+          break;
+        }
+      }
+    }
+    if (closeIdx > startIdx) {
+      const inner = line.slice(startIdx + 1, closeIdx);
+      const parts = inner.split(';');
+      if (parts.length === 3 && parts[1].trim()) {
+        return parts[1].trim();
+      }
+    }
+    return null;
+  }
+
+  // if (...) / else if (...) / while (...)
+  const parenCond = line.match(/^(?:else\s+if|if|while)\s*\(/);
+  if (parenCond) {
+    const startIdx = line.indexOf('(', parenCond[0].length - 1);
+    let depth = 0;
+    for (let i = startIdx; i < line.length; i++) {
+      if (line[i] === '(') depth++;
+      else if (line[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          const expr = line.slice(startIdx + 1, i).trim();
+          return expr || null;
+        }
+      }
+    }
+  }
+
+  // Python `if cond:` / `elif cond:` / `while cond:`
+  const pyCond = line.match(/^(?:elif|if|while)\s+(.+?):\s*(?:#.*)?$/);
+  if (pyCond) {
+    return pyCond[1].trim();
+  }
+
+  return null;
+}
+
+type EvalVal =
+  | { kind: 'num'; val: number; display: string }
+  | { kind: 'str'; val: string; display: string }
+  | { kind: 'bool'; val: boolean; display: string }
+  | { kind: 'null'; val: null; display: string }
+  | { kind: 'ref'; val: string; display: string };
+
+function getContainerItems(
+  val: TraceValue | undefined,
+  heap: Record<string, HeapEntry>
+): TracePrimitive[] | string[] | null {
+  if (typeof val === 'string') return val.split('');
+  if (isTraceRef(val)) {
+    const entry = heap[val.ref];
+    if (entry?.kind === 'array') {
+      return entry.items.map((x) => (isPrimitive(x) ? x : null)).filter((x): x is TracePrimitive => x !== undefined);
+    }
+  }
+  return null;
+}
+
+function evalOperandValue(
+  rawExpr: string,
+  locals: Record<string, TraceValue>,
+  heap: Record<string, HeapEntry>
+): EvalVal | null {
+  const expr = rawExpr.trim();
+  if (!expr) return null;
+
+  if (expr === 'true' || expr === 'True') return { kind: 'bool', val: true, display: 'true' };
+  if (expr === 'false' || expr === 'False') return { kind: 'bool', val: false, display: 'false' };
+  if (expr === 'null' || expr === 'nullptr' || expr === 'None') return { kind: 'null', val: null, display: 'null' };
+  if (/^-?\d+(\.\d+)?$/.test(expr)) return { kind: 'num', val: Number(expr), display: expr };
+
+  const charLit = expr.match(/^'(.)'$/);
+  if (charLit) return { kind: 'str', val: charLit[1], display: `'${charLit[1]}'` };
+  const strLit = expr.match(/^"([^"]*)"$/);
+  if (strLit) return { kind: 'str', val: strLit[1], display: `"${strLit[1]}"` };
+
+  // !expr or not expr
+  if (/^(?:!|not\s+)/.test(expr)) {
+    const innerRaw = expr.startsWith('!') ? expr.slice(1) : expr.slice(3);
+    const inner = evalOperandValue(innerRaw, locals, heap);
+    if (!inner) return null;
+    const truthy =
+      inner.kind === 'bool'
+        ? inner.val
+        : inner.kind === 'null'
+          ? false
+          : inner.kind === 'num'
+            ? inner.val !== 0
+            : inner.kind === 'str'
+              ? inner.val.length > 0
+              : true;
+    return { kind: 'bool', val: !truthy, display: `!${inner.display}` };
+  }
+
+  // .empty() / .isEmpty()
+  const emptyCall = expr.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*(?:empty|isEmpty)\s*\(\s*\)$/);
+  if (emptyCall && emptyCall[1] in locals) {
+    const items = getContainerItems(locals[emptyCall[1]], heap);
+    if (items !== null) {
+      const res = items.length === 0;
+      return { kind: 'bool', val: res, display: `${emptyCall[1]}.empty() (${res})` };
+    }
+  }
+
+  // .front() / .top() / .peek()
+  const frontCall = expr.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*(front|top|peek)\s*\(\s*\)$/);
+  if (frontCall && frontCall[1] in locals) {
+    const entry = isTraceRef(locals[frontCall[1]]) ? heap[(locals[frontCall[1]] as { ref: string }).ref] : undefined;
+    if (entry?.kind === 'array' && entry.items.length > 0) {
+      const firstOrLast =
+        frontCall[2] === 'top' && (entry.typeName || '').toLowerCase() === 'stack'
+          ? entry.items[entry.items.length - 1]
+          : entry.items[0];
+      if (typeof firstOrLast === 'number') {
+        return { kind: 'num', val: firstOrLast, display: `${frontCall[1]}.${frontCall[2]}() (${firstOrLast})` };
+      }
+      if (typeof firstOrLast === 'string') {
+        return { kind: 'str', val: firstOrLast, display: `${frontCall[1]}.${frontCall[2]}() (${firstOrLast})` };
+      }
+    }
+  }
+
+  // .length / .length() / .size() / len(var)
+  const lenCall =
+    expr.match(/^len\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$/) ??
+    expr.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*(?:length|size)(?:\s*\(\s*\))?$/);
+  if (lenCall && lenCall[1] in locals) {
+    const items = getContainerItems(locals[lenCall[1]], heap);
+    if (items !== null) {
+      return { kind: 'num', val: items.length, display: `${lenCall[1]}.size (${items.length})` };
+    }
+  }
+
+  // arr[indexExpr]
+  const idxMatch = expr.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(.+)\s*\]$/);
+  if (idxMatch && idxMatch[1] in locals) {
+    const idxEval = evalOperandValue(idxMatch[2], locals, heap);
+    const items = getContainerItems(locals[idxMatch[1]], heap);
+    if (idxEval?.kind === 'num' && Number.isInteger(idxEval.val) && items !== null) {
+      const idx = idxEval.val;
+      if (idx >= 0 && idx < items.length) {
+        const el = items[idx];
+        if (typeof el === 'number') {
+          return { kind: 'num', val: el, display: `${idxMatch[1]}[${idx}] (${el})` };
+        }
+        if (typeof el === 'string') {
+          return { kind: 'str', val: el, display: `${idxMatch[1]}[${idx}] ('${el}')` };
+        }
+        if (typeof el === 'boolean') {
+          return { kind: 'bool', val: el, display: `${idxMatch[1]}[${idx}] (${el})` };
+        }
+      }
+    }
+  }
+
+  // Plain variable in locals
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(expr) && expr in locals) {
+    const v = locals[expr];
+    if (v === null) return { kind: 'null', val: null, display: `${expr} (null)` };
+    if (typeof v === 'number') return { kind: 'num', val: v, display: `${expr} (${v})` };
+    if (typeof v === 'boolean') return { kind: 'bool', val: v, display: `${expr} (${v})` };
+    if (typeof v === 'string') return { kind: 'str', val: v, display: `${expr} ("${v}")` };
+    if (isTraceRef(v)) {
+      const e = heap[v.ref];
+      const lbl = e?.kind === 'object' ? extractNodeValue(e.fields) : v.ref;
+      return { kind: 'ref', val: v.ref, display: `${expr} (${lbl})` };
+    }
+  }
+
+  return null;
+}
+
+function splitTopLevelLogical(expr: string, op: '&&' | '||' | 'and' | 'or'): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let inSq = 0;
+  let quote: string | null = null;
+  let last = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      if (ch === quote && expr[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === '[') inSq++;
+    else if (ch === ']') inSq = Math.max(0, inSq - 1);
+    if (depth === 0 && inSq === 0) {
+      if ((op === '&&' || op === '||') && expr.slice(i, i + 2) === op) {
+        parts.push(expr.slice(last, i).trim());
+        last = i + 2;
+        i++;
+      } else if ((op === 'and' || op === 'or') && expr.slice(i).match(new RegExp(`^\\s+${op}\\s+`))) {
+        const m = expr.slice(i).match(new RegExp(`^\\s+${op}\\s+`))!;
+        parts.push(expr.slice(last, i).trim());
+        last = i + m[0].length;
+        i += m[0].length - 1;
+      }
+    }
+  }
+  parts.push(expr.slice(last).trim());
+  return parts.filter(Boolean);
+}
+
+function evalAtomicClause(
+  clause: string,
+  locals: Record<string, TraceValue>,
+  heap: Record<string, HeapEntry>
+): { evaluated: string; result: boolean } | null {
+  let depth = 0;
+  let inSq = 0;
+  let quote: string | null = null;
+  const ops = ['===', '!==', '<=', '>=', '==', '!=', '<', '>'];
+  for (let i = 0; i < clause.length; i++) {
+    const ch = clause[i];
+    if (quote) {
+      if (ch === quote && clause[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === '[') inSq++;
+    else if (ch === ']') inSq = Math.max(0, inSq - 1);
+    if (depth === 0 && inSq === 0) {
+      const op = ops.find((candidate) => clause.startsWith(candidate, i));
+      if (op) {
+        const lhs = evalOperandValue(clause.slice(0, i), locals, heap);
+        const rhs = evalOperandValue(clause.slice(i + op.length), locals, heap);
+        if (!lhs || !rhs) return null;
+        let res: boolean | null = null;
+        if (op === '<' && lhs.kind === 'num' && rhs.kind === 'num') res = lhs.val < rhs.val;
+        else if (op === '<=' && lhs.kind === 'num' && rhs.kind === 'num') res = lhs.val <= rhs.val;
+        else if (op === '>' && lhs.kind === 'num' && rhs.kind === 'num') res = lhs.val > rhs.val;
+        else if (op === '>=' && lhs.kind === 'num' && rhs.kind === 'num') res = lhs.val >= rhs.val;
+        else if (op === '==' || op === '===') res = lhs.val === rhs.val;
+        else if (op === '!=' || op === '!==') res = lhs.val !== rhs.val;
+        if (res === null) return null;
+        return { evaluated: `${lhs.display} ${op} ${rhs.display}`, result: res };
+      }
+    }
+  }
+
+  const single = evalOperandValue(clause, locals, heap);
+  if (single?.kind === 'bool') {
+    return { evaluated: single.display, result: single.val };
+  }
+  return null;
+}
+
+function evaluateBranchCondition(
+  sourceLine: string | undefined,
+  locals: Record<string, TraceValue>,
+  heap: Record<string, HeapEntry>
+): ConditionCallout | null {
+  const expr = extractBranchConditionExpr(sourceLine);
+  if (!expr) return null;
+
+  const orParts = expr.includes('||')
+    ? splitTopLevelLogical(expr, '||')
+    : /\bor\b/.test(expr)
+      ? splitTopLevelLogical(expr, 'or')
+      : [expr];
+
+  if (orParts.length > 1) {
+    const subs = orParts.map((p) => evalAtomicClause(p, locals, heap));
+    if (subs.some((s) => s !== null)) {
+      const valid = subs.filter((s): s is { evaluated: string; result: boolean } => s !== null);
+      if (valid.length === subs.length) {
+        return {
+          expression: expr,
+          evaluated: valid.map((v) => v.evaluated).join(' || '),
+          result: valid.some((v) => v.result),
+        };
+      }
+    }
+    return null;
+  }
+
+  const andParts = expr.includes('&&')
+    ? splitTopLevelLogical(expr, '&&')
+    : /\band\b/.test(expr)
+      ? splitTopLevelLogical(expr, 'and')
+      : [expr];
+
+  if (andParts.length > 1) {
+    const subs = andParts.map((p) => evalAtomicClause(p, locals, heap));
+    if (subs.every((s) => s !== null)) {
+      const valid = subs as Array<{ evaluated: string; result: boolean }>;
+      return {
+        expression: expr,
+        evaluated: valid.map((v) => v.evaluated).join(' && '),
+        result: valid.every((v) => v.result),
+      };
+    }
+    return null;
+  }
+
+  const atomic = evalAtomicClause(expr, locals, heap);
+  if (!atomic) return null;
+  return { expression: expr, evaluated: atomic.evaluated, result: atomic.result };
+}
+
 export function detectSceneForFrames(
   frames: TraceFrame[],
   hints: VizHint[] = [],
@@ -755,6 +1511,7 @@ export function detectSceneForFrames(
   const stringStackVars = code ? extractStringStackVarNames(code) : new Set<string>();
   const stringRangeLoops = code ? extractStringRangeLoops(code) : new Map<string, string>();
   const stringCursors = new StringCursorTracker();
+  const treeVisits = new TreeVisitTracker();
   const scenes: DetectedScene[] = [];
   for (let i = 0; i < frames.length; i++) {
     scenes.push(
@@ -771,7 +1528,8 @@ export function detectSceneForFrames(
         questionType,
         stringStackVars,
         stringRangeLoops,
-        stringCursors
+        stringCursors,
+        treeVisits
       )
     );
   }
@@ -791,7 +1549,8 @@ export function detectScene(
   questionType: QuestionType = 'auto',
   stringStackVars: Set<string> = new Set(),
   stringRangeLoops: Map<string, string> = new Map(),
-  stringCursors?: StringCursorTracker
+  stringCursors?: StringCursorTracker,
+  treeVisits?: TreeVisitTracker
 ): DetectedScene {
   if (!frame) {
     return {
@@ -801,6 +1560,11 @@ export function detectScene(
       queues: [],
       linkedLists: [],
       trees: [],
+      maps: [],
+      sets: [],
+      grids: [],
+      heaps: [],
+      graphs: [],
       recursion: null,
       math: null,
       actionSummary: [],
@@ -880,6 +1644,8 @@ export function detectScene(
     }
   }
 
+  const visitStates = treeVisits ? treeVisits.computeStates(locals, heap, frame.stack) : null;
+
   const renderedTreeRoots = new Set<string>();
   for (const { varName, rootId } of treeRoots) {
     let isChildOfAnother = false;
@@ -924,6 +1690,13 @@ export function detectScene(
       }
 
       const ptrs = treeNodeRefs.get(id) || [];
+      const visitState: TreeNodeDatum['visitState'] = visitStates?.visiting.has(id)
+        ? 'visiting'
+        : visitStates?.queued.has(id)
+          ? 'queued'
+          : visitStates?.visited.has(id)
+            ? 'visited'
+            : undefined;
       return {
         id,
         value: extractNodeValue(entry.fields),
@@ -931,6 +1704,7 @@ export function detectScene(
         side,
         pointers: ptrs,
         highlighted: ptrs.some((p) => p !== varName),
+        visitState,
       };
     };
 
@@ -1101,7 +1875,30 @@ export function detectScene(
     }
   }
 
-  // 4. Detect Stacks, Queues, Sieve Grids, Arrays, and Strings
+  // 4. Detect Graphs (before Maps & 2D Grids so adj lists/maps are not duplicated)
+  const graphs: GraphModel[] = [];
+  for (const [varName, val] of Object.entries(locals)) {
+    if (!isTraceRef(val)) continue;
+    if (/^__arg_\d+$/.test(varName)) continue;
+    if (claimedHeapIds.has(val.ref)) continue;
+    const entry = heap[val.ref];
+    if (!entry || (entry.kind !== 'map' && entry.kind !== 'array')) continue;
+    const hint = hintByVar.get(varName);
+    const wantsGraph =
+      hint === 'graph' ||
+      (questionType === 'graph' && hint !== 'array' && hint !== 'grid' && hint !== 'map') ||
+      (hint === undefined && GRAPH_NAME_RE.test(varName));
+    if (!wantsGraph) continue;
+
+    const gModel = buildGraphModel(varName, val.ref, entry, heap, locals, claimedHeapIds);
+    if (gModel) {
+      graphs.push(gModel);
+    }
+  }
+
+  // 4A. Detect Heaps, 2D Grids/DP Tables, Stacks, Queues, Sieve Grids, Arrays, and Strings
+  const heaps: HeapModel[] = [];
+  const grids: GridModel[] = [];
   const stacks: StackModel[] = [];
   const queues: QueueModel[] = [];
   const arrays: ArrayModel[] = [];
@@ -1120,18 +1917,140 @@ export function detectScene(
     const hint = hintByVar.get(varName);
     const typeLow = (entry.typeName || '').toLowerCase();
 
+    const treatAsHeap =
+      hint === 'heap' ||
+      typeLow === 'priority_queue' ||
+      typeLow.includes('priorityqueue') ||
+      (questionType === 'auto' &&
+        hint !== 'array' &&
+        hint !== 'queue' &&
+        hint !== 'stack' &&
+        HEAP_NAME_RE.test(varName));
+
     const treatAsStack =
-      questionType === 'stack'
+      !treatAsHeap &&
+      (questionType === 'stack'
         ? hint !== 'array' && hint !== 'queue'
         : questionType === 'auto' &&
-          (hint === 'stack' || typeLow === 'stack' || (hint !== 'array' && hint !== 'queue' && STACK_NAME_RE.test(varName)));
+          (hint === 'stack' || typeLow === 'stack' || (hint !== 'array' && hint !== 'queue' && STACK_NAME_RE.test(varName))));
 
     const treatAsQueue =
+      !treatAsHeap &&
       !treatAsStack &&
       (questionType === 'queue'
         ? hint !== 'array' && hint !== 'stack'
         : questionType === 'auto' &&
           (hint === 'queue' || typeLow === 'queue' || typeLow.includes('deque') || (hint !== 'array' && QUEUE_NAME_RE.test(varName))));
+
+    if (treatAsHeap) {
+      const heapValues = resolveCollectionItems(entry.items, heap, true);
+      if (heapValues !== null) {
+        seenArrayIds.add(val.ref);
+        claimedHeapIds.add(val.ref);
+        const prevVal = prevLocals[varName];
+        const prevEntry = isTraceRef(prevVal) ? prevHeap[prevVal.ref] : undefined;
+        const prevValues =
+          prevEntry && prevEntry.kind === 'array'
+            ? resolveCollectionItems(prevEntry.items, prevHeap, true)
+            : null;
+        const activeIndices: number[] = [];
+        if (prevValues) {
+          const maxL = Math.max(heapValues.length, prevValues.length);
+          for (let i = 0; i < heapValues.length; i++) {
+            if (i >= prevValues.length || heapValues[i] !== prevValues[i]) {
+              activeIndices.push(i);
+            }
+          }
+          if (heapValues.length > prevValues.length) {
+            actionSummary.push(`Push ${heapValues[heapValues.length - 1]} to heap ${varName}`);
+          } else if (heapValues.length < prevValues.length) {
+            actionSummary.push(`Pop ${prevValues[0] ?? 'top'} from heap ${varName}`);
+          } else if (activeIndices.length > 0 && maxL > 0) {
+            actionSummary.push(`Heapify ${varName} (${heapValues[0]} at top)`);
+          }
+        } else if (heapValues.length > 0) {
+          activeIndices.push(0);
+        }
+        const activeSet = new Set(activeIndices);
+        heaps.push({
+          id: val.ref,
+          name: varName,
+          typeName: entry.typeName,
+          items: heapValues,
+          root: buildHeapTree(heapValues, val.ref, activeSet),
+          activeIndices,
+        });
+        continue;
+      }
+    }
+
+    // Check for 2D Grid / DP Table before rejecting nested arrays
+    if (
+      !treatAsStack &&
+      !treatAsQueue &&
+      !treatAsHeap &&
+      entry.items.length > 0 &&
+      entry.items.length <= 24 &&
+      entry.items.every((it) => isTraceRef(it) && heap[it.ref]?.kind === 'array')
+    ) {
+      const rowEntries = entry.items.map(
+        (it) => heap[(it as { ref: string }).ref] as Extract<HeapEntry, { kind: 'array' }>
+      );
+      const rowsResolved = rowEntries.map((r) => resolveCollectionItems(r.items, heap, false));
+      const allValidRows = rowsResolved.every(
+        (r): r is TracePrimitive[] => r !== null && r.length > 0 && r.length <= 24
+      );
+      if (allValidRows) {
+        const rows = rowsResolved as TracePrimitive[][];
+        const isRectangular =
+          rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
+        const wantsGrid =
+          hint === 'grid' ||
+          (hint !== 'array' && (GRID_NAME_RE.test(varName) || isRectangular));
+        if (wantsGrid) {
+          seenArrayIds.add(val.ref);
+          claimedHeapIds.add(val.ref);
+          const prevVal = prevLocals[varName];
+          const prevEntry = isTraceRef(prevVal) ? prevHeap[prevVal.ref] : undefined;
+          const changedCells: Array<[number, number]> = [];
+          if (prevEntry && prevEntry.kind === 'array') {
+            for (let r = 0; r < rows.length; r++) {
+              const prevRowRef = prevEntry.items[r];
+              const prevRowEntry = isTraceRef(prevRowRef) ? prevHeap[prevRowRef.ref] : undefined;
+              const prevRowVals =
+                prevRowEntry && prevRowEntry.kind === 'array'
+                  ? resolveCollectionItems(prevRowEntry.items, prevHeap, false)
+                  : null;
+              for (let c = 0; c < rows[r].length; c++) {
+                if (!prevRowVals || c >= prevRowVals.length || prevRowVals[c] !== rows[r][c]) {
+                  changedCells.push([r, c]);
+                }
+              }
+            }
+          }
+          const readCells = extract2DAccesses(rawSourceLine, varName, rows, locals);
+          const activeCell: [number, number] | null =
+            changedCells.length > 0
+              ? changedCells[changedCells.length - 1]
+              : readCells.length > 0
+                ? readCells[0]
+                : null;
+          if (changedCells.length === 1) {
+            const [cr, cc] = changedCells[0];
+            actionSummary.push(`Update ${varName}[${cr}][${cc}] = ${rows[cr][cc]}`);
+          }
+          grids.push({
+            id: val.ref,
+            name: varName,
+            rows,
+            activeCell,
+            changedCells,
+            readCells,
+          });
+          continue;
+        }
+      }
+    }
 
     const resolved = resolveCollectionItems(entry.items, heap, treatAsStack || treatAsQueue);
     if (resolved === null) continue;
@@ -1243,6 +2162,8 @@ export function detectScene(
       actionSummary.push(`Check ${varName}[${idx}] = ${values[idx]}`);
     }
 
+    const windowRange = detectWindowRange(pointers);
+
     arrays.push({
       id: val.ref,
       name: varName,
@@ -1254,6 +2175,7 @@ export function detectScene(
       comparePair,
       swappedIndices: tracked.swappedIndices,
       writtenIndex: tracked.writtenIndex,
+      windowRange,
     });
   }
 
@@ -1408,22 +2330,7 @@ export function detectScene(
     }
 
     // Detect sliding-window bounds when paired bounds pointers exist
-    let windowRange: [number, number] | null = null;
-    const ptrByLowName = new Map(pointers.map((p) => [p.name.toLowerCase(), p.index]));
-    for (const [loName, hiName] of [
-      ['left', 'right'],
-      ['l', 'r'],
-      ['start', 'end'],
-      ['low', 'high'],
-      ['lo', 'hi'],
-    ]) {
-      const loIdx = ptrByLowName.get(loName);
-      const hiIdx = ptrByLowName.get(hiName);
-      if (loIdx !== undefined && hiIdx !== undefined && loIdx <= hiIdx) {
-        windowRange = [loIdx, hiIdx];
-        break;
-      }
-    }
+    const windowRange = detectWindowRange(pointers);
 
     const highlights = Array.from(
       new Set<number>([
@@ -1470,6 +2377,73 @@ export function detectScene(
     }
   }
 
+  // 4C. Detect HashMaps & HashSets (unclaimed by Graphs)
+  const maps: HashMapModel[] = [];
+  const sets: HashSetModel[] = [];
+  const seenMapSetIds = new Set<string>();
+
+  for (const [varName, val] of Object.entries(locals)) {
+    if (!isTraceRef(val)) continue;
+    if (/^__arg_\d+$/.test(varName)) continue;
+    if (claimedHeapIds.has(val.ref) || seenMapSetIds.has(val.ref)) continue;
+    const entry = heap[val.ref];
+    if (!entry) continue;
+
+    if (entry.kind === 'map') {
+      seenMapSetIds.add(val.ref);
+      const prevVal = prevLocals[varName];
+      const prevEntry = isTraceRef(prevVal) ? prevHeap[prevVal.ref] : undefined;
+      const prevMap = new Map<string, string>();
+      if (prevEntry?.kind === 'map') {
+        for (const [pk, pv] of prevEntry.entries) {
+          prevMap.set(String(pk), formatShortValue(pv, prevHeap));
+        }
+      }
+      const entries: HashMapEntryModel[] = entry.entries.map(([k, v]) => {
+        const keyStr = String(k);
+        const valueStr = formatShortValue(v, heap);
+        const isNew = prevEntry?.kind === 'map' && !prevMap.has(keyStr);
+        const changed = prevEntry?.kind === 'map' && prevMap.has(keyStr) && prevMap.get(keyStr) !== valueStr;
+        if (isNew) {
+          actionSummary.push(`Insert ${varName}[${keyStr}] = ${valueStr}`);
+        } else if (changed) {
+          actionSummary.push(`Update ${varName}[${keyStr}] = ${valueStr}`);
+        }
+        return { key: keyStr, value: valueStr, isNew, changed };
+      });
+      maps.push({
+        id: val.ref,
+        name: varName,
+        typeName: entry.typeName,
+        entries,
+      });
+    } else if (entry.kind === 'set') {
+      seenMapSetIds.add(val.ref);
+      const prevVal = prevLocals[varName];
+      const prevEntry = isTraceRef(prevVal) ? prevHeap[prevVal.ref] : undefined;
+      const prevSet = new Set<string>();
+      if (prevEntry?.kind === 'set') {
+        for (const pi of prevEntry.items) {
+          prevSet.add(formatShortValue(pi, prevHeap));
+        }
+      }
+      const items: HashSetItemModel[] = entry.items.map((item) => {
+        const valueStr = formatShortValue(item, heap);
+        const isNew = prevEntry?.kind === 'set' && !prevSet.has(valueStr);
+        if (isNew) {
+          actionSummary.push(`Add ${valueStr} to ${varName}`);
+        }
+        return { value: valueStr, isNew };
+      });
+      sets.push({
+        id: val.ref,
+        name: varName,
+        typeName: entry.typeName,
+        items,
+      });
+    }
+  }
+
   // 5. Detect Math Visualizer Scene (Pure Math, Modulo/GCD, Digits, Bitwise, Sieve)
   let math: MathModel | null = null;
   const scalarVars: MathVariableModel[] = [];
@@ -1482,17 +2456,21 @@ export function detectScene(
     }
   }
 
+  const hasMathHint = hints.some((h) => h.kind === 'math');
+  const codeForMath = fullCode || rawSourceLine || '';
+  const hasBitwiseOps = /(&\s*1|>>=|<<=|>>|<<|\^|\|)/.test(codeForMath);
+  const hasDigitOps = /(%\s*10|\/\s*10|\/\/\s*10)/.test(codeForMath);
   const hasNonMathDS =
     arrays.length > 0 ||
     strings.length > 0 ||
     stacks.length > 0 ||
     queues.length > 0 ||
     linkedLists.length > 0 ||
-    trees.length > 0;
-  const hasMathHint = hints.some((h) => h.kind === 'math');
-  const codeForMath = fullCode || rawSourceLine || '';
-  const hasBitwiseOps = /(&\s*1|>>=|<<=|>>|<<|\^|\|)/.test(codeForMath);
-  const hasDigitOps = /(%\s*10|\/\s*10|\/\/\s*10)/.test(codeForMath);
+    trees.length > 0 ||
+    grids.length > 0 ||
+    heaps.length > 0 ||
+    graphs.length > 0 ||
+    (!hasDigitOps && !hasBitwiseOps && (maps.length > 0 || sets.length > 0));
 
   if (sieveVisual || hasMathHint || questionType === 'math' || (!hasNonMathDS && scalarVars.length > 0)) {
     const formula = substituteFormula(rawSourceLine, prevLocals, locals);
@@ -1564,33 +2542,38 @@ export function detectScene(
     };
   }
 
+  const conditionCallout = evaluateBranchCondition(rawSourceLine, locals, heap);
+
   const stepDescription =
     actionSummary[0] ?? (rawSourceLine ? `Executing: ${rawSourceLine}` : `Line ${frame.line}`);
 
   // When a specific QuestionType is selected, focus the scene on that mode
   if (questionType === 'array') {
-    return { arrays, strings: [], stacks: [], queues: [], linkedLists: [], trees: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays, strings: [], stacks: [], queues: [], linkedLists: [], trees: [], maps: [], sets: [], grids, heaps: [], graphs: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'string') {
-    return { arrays: [], strings, stacks: [], queues: [], linkedLists: [], trees: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings, stacks: [], queues: [], linkedLists: [], trees: [], maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'linked-list') {
-    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists, trees: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists, trees: [], maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'stack') {
-    return { arrays: [], strings: [], stacks, queues: [], linkedLists: [], trees: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings: [], stacks, queues: [], linkedLists: [], trees: [], maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'queue') {
-    return { arrays: [], strings: [], stacks: [], queues, linkedLists: [], trees: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings: [], stacks: [], queues, linkedLists: [], trees: [], maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'tree') {
-    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists: [], trees, recursion, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists: [], trees, maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
+  }
+  if (questionType === 'graph') {
+    return { arrays: [], strings: [], stacks: [], queues, linkedLists: [], trees: [], maps: [], sets, grids: [], heaps: [], graphs, recursion: null, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'recursion') {
-    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists: [], trees: [], recursion, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists: [], trees: [], maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion, math: null, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
   if (questionType === 'math') {
-    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists: [], trees: [], recursion: null, math, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine };
+    return { arrays: [], strings: [], stacks: [], queues: [], linkedLists: [], trees: [], maps: [], sets: [], grids: [], heaps: [], graphs: [], recursion: null, math, actionSummary: actionSummary.slice(0, 4), stepDescription, sourceLine: rawSourceLine, conditionCallout };
   }
 
   return {
@@ -1600,10 +2583,16 @@ export function detectScene(
     queues,
     linkedLists,
     trees,
+    maps,
+    sets,
+    grids,
+    heaps,
+    graphs,
     recursion,
     math,
     actionSummary: actionSummary.slice(0, 4),
     stepDescription,
     sourceLine: rawSourceLine,
+    conditionCallout,
   };
 }

@@ -1,5 +1,6 @@
 import { LayoutGroup, motion } from 'framer-motion';
 import type { StringModel } from '../../types/trace';
+import { SlidingWindowBackdrop, SlidingWindowBracket } from './SlidingWindowBracket';
 
 interface Props {
   model: StringModel;
@@ -150,6 +151,7 @@ export function StringVisualizer({ model, speedMs = 1200 }: Props) {
                     const widthPx = (hi - lo + 1) * CHAR_WIDTH + (hi - lo) * CHAR_GAP;
                     return (
                       <motion.div
+                        aria-label={`Sliding window [${lo}..${hi}]`}
                         initial={false}
                         animate={{ left: leftPx, width: widthPx }}
                         transition={{ duration: animDuration * 0.7 }}
@@ -162,8 +164,15 @@ export function StringVisualizer({ model, speedMs = 1200 }: Props) {
                 )}
               </div>
 
-              {/* Character Tiles */}
-              <div className="flex items-center" style={{ gap: `${CHAR_GAP}px` }}>
+              {/* Character Tiles + Sliding Window Backdrop */}
+              <div className="relative flex items-center" style={{ gap: `${CHAR_GAP}px` }}>
+                <SlidingWindowBackdrop
+                  windowRange={windowRange}
+                  slotWidth={CHAR_WIDTH}
+                  slotGap={CHAR_GAP}
+                  itemCount={chars.length}
+                  animDuration={animDuration}
+                />
                 {chars.map((ch, idx) => {
                   const isWritten = writtenIndex === idx;
                   const isCompared =
@@ -226,6 +235,16 @@ export function StringVisualizer({ model, speedMs = 1200 }: Props) {
                   );
                 })}
               </div>
+
+              {comparePair && (
+                <SlidingWindowBracket
+                  windowRange={windowRange}
+                  slotWidth={CHAR_WIDTH}
+                  slotGap={CHAR_GAP}
+                  itemCount={chars.length}
+                  animDuration={animDuration}
+                />
+              )}
             </div>
           </div>
         </LayoutGroup>

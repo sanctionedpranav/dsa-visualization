@@ -18,9 +18,27 @@ async function ensureJavaToolsCompiled(): Promise<void> {
   if (!compiledToolsPromise) {
     compiledToolsPromise = (async () => {
       await fs.mkdir(CACHE_DIR, { recursive: true });
-      await execFileAsync('javac', ['-d', CACHE_DIR, INSTRUMENTER_JAVA, RT_JAVA], {
-        timeout: 20000,
-      });
+      const rtClass = path.join(CACHE_DIR, '__DsaRt.class');
+      const instClass = path.join(CACHE_DIR, 'JavaInstrumenter.class');
+      let needsCompile = false;
+      try {
+        const [rtSrcStat, instSrcStat, rtClsStat, instClsStat] = await Promise.all([
+          fs.stat(RT_JAVA),
+          fs.stat(INSTRUMENTER_JAVA),
+          fs.stat(rtClass),
+          fs.stat(instClass),
+        ]);
+        if (rtSrcStat.mtimeMs > rtClsStat.mtimeMs || instSrcStat.mtimeMs > instClsStat.mtimeMs) {
+          needsCompile = true;
+        }
+      } catch {
+        needsCompile = true;
+      }
+      if (needsCompile) {
+        await execFileAsync('javac', ['-J-Xmx128m', '-d', CACHE_DIR, INSTRUMENTER_JAVA, RT_JAVA], {
+          timeout: 25000,
+        });
+      }
     })().catch((err) => {
       compiledToolsPromise = null;
       throw err;
@@ -75,7 +93,28 @@ public class ListNode {
 }
 `;
 
-function buildJavaLeetCodeMain(solutionClass: string, stdinText: string): string {
+function detectJavaEntryMethodName(cleanCode: string): string {
+  const declRe = /\bpublic\s+(?:static\s+)?[A-Za-z0-9_<>\[\]]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+  const names: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = declRe.exec(cleanCode)) !== null) {
+    if (m[1] !== 'main' && !names.includes(m[1])) names.push(m[1]);
+  }
+  if (names.length <= 1) return names[0] || '';
+  const scored = names.map((name, idx) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const calls = cleanCode.match(new RegExp(`\\b${escaped}\\s*\\(`, 'g')) || [];
+    // Expect 1 declaration match; >= 2 means another method calls it
+    const isCalled = calls.length >= 2;
+    const looksHelper = /^(?:helper|dfs|bfs|backtrack|recurse|compute|calc|check|partition|merge|remove)/i.test(name);
+    const score = (isCalled ? 0 : 10) + (looksHelper ? 0 : 5) - idx * 0.01;
+    return { name, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.name || '';
+}
+
+function buildJavaLeetCodeMain(solutionClass: string, stdinText: string, preferredMethod = ''): string {
   const javaStringItems = stdinText
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -215,9 +254,17 @@ public class __DsaLeetCodeMain {
         String[] stdinLines = new String[]{${javaStringItems}};
         Class<?> solCls = Class.forName("${solutionClass}");
         Object sol = solCls.getDeclaredConstructor().newInstance();
+        String preferred = ${JSON.stringify(preferredMethod)};
         Method target = null;
-        for (Method m : solCls.getDeclaredMethods()) {
-            if (Modifier.isPublic(m.getModifiers())) { target = m; break; }
+        if (!preferred.isEmpty()) {
+            for (Method m : solCls.getDeclaredMethods()) {
+                if (Modifier.isPublic(m.getModifiers()) && m.getName().equals(preferred)) { target = m; break; }
+            }
+        }
+        if (target == null) {
+            for (Method m : solCls.getDeclaredMethods()) {
+                if (Modifier.isPublic(m.getModifiers())) { target = m; break; }
+            }
         }
         if (target == null) {
             for (Method m : solCls.getDeclaredMethods()) { target = m; break; }
@@ -241,10 +288,27 @@ public class __DsaLeetCodeMain {
                 Object l = buildList(raw);
                 callArgs[i] = l;
                 watchKv.add("listHead"); watchKv.add(l);
+            } else if (pt == char[].class) {
+                List<String> parts = raw != null ? splitTopLevel(raw) : Arrays.asList("h", "e", "l", "l", "o");
+                char[] ca = new char[parts.size()];
+                for (int j = 0; j < parts.size(); j++) {
+                    String s = parts.get(j).replaceAll("^\\"|\\"$|^'|'$", "");
+                    ca[j] = s.isEmpty() ? 'a' : s.charAt(0);
+                }
+                callArgs[i] = ca;
+                watchKv.add(params[i].getName()); watchKv.add(ca);
+            } else if (pt == String[].class) {
+                List<String> parts = raw != null ? splitTopLevel(raw) : Arrays.asList("2", "1", "+", "3", "*");
+                String[] sa = new String[parts.size()];
+                for (int j = 0; j < parts.size(); j++) {
+                    sa[j] = parts.get(j).replaceAll("^\\"|\\"$", "");
+                }
+                callArgs[i] = sa;
+                watchKv.add(params[i].getName()); watchKv.add(sa);
             } else if (pt == int[].class) {
                 int[] a = parseIntArray(raw);
                 callArgs[i] = a;
-                watchKv.add("nums"); watchKv.add(a);
+                watchKv.add(params[i].getName()); watchKv.add(a);
             } else if (pt == int[][].class) {
                 int[][] m = new int[][]{{0,1},{0,2},{1,3},{2,3}};
                 callArgs[i] = m;
@@ -252,9 +316,17 @@ public class __DsaLeetCodeMain {
             } else if (pt == String.class) {
                 String s = raw != null ? raw.replaceAll("^\\"|\\"$", "") : "abcabcbb";
                 callArgs[i] = s;
-                watchKv.add("s"); watchKv.add(s);
+                watchKv.add(params[i].getName()); watchKv.add(s);
             } else if (pt == int.class || pt == Integer.class) {
                 int v = raw != null ? Integer.parseInt(raw) : 9;
+                callArgs[i] = v;
+                watchKv.add(params[i].getName()); watchKv.add(v);
+            } else if (pt == long.class || pt == Long.class) {
+                long v = raw != null ? Long.parseLong(raw) : 9L;
+                callArgs[i] = v;
+                watchKv.add(params[i].getName()); watchKv.add(v);
+            } else if (pt == double.class || pt == Double.class) {
+                double v = raw != null ? Double.parseDouble(raw) : 0.0;
                 callArgs[i] = v;
                 watchKv.add(params[i].getName()); watchKv.add(v);
             } else if (pt == boolean.class || pt == Boolean.class) {
@@ -265,7 +337,7 @@ public class __DsaLeetCodeMain {
                 List<Integer> list = new ArrayList<>();
                 for (int x : a) list.add(x);
                 callArgs[i] = list;
-                watchKv.add("nums"); watchKv.add(list);
+                watchKv.add(params[i].getName()); watchKv.add(list);
             }
         }
 
@@ -333,7 +405,7 @@ export async function runJavaTrace(
         extraFiles.push(lnPath);
       }
       const mainPath = path.join(tmpdir, '__DsaLeetCodeMain.java');
-      await fs.writeFile(mainPath, buildJavaLeetCodeMain(className, stdin), 'utf-8');
+      await fs.writeFile(mainPath, buildJavaLeetCodeMain(className, stdin, detectJavaEntryMethodName(clean)), 'utf-8');
       extraFiles.push(mainPath);
     }
 
@@ -367,7 +439,7 @@ export async function runJavaTrace(
       const filesToCompile = [instPath, ...extraFiles];
       await execFileAsync(
         'javac',
-        ['-J-Xmx128m', '-cp', compileCp, '-d', classesDir, ...filesToCompile],
+        ['-J-Xmx128m', '-parameters', '-cp', compileCp, '-d', classesDir, ...filesToCompile],
         { timeout: 25000 }
       );
     } catch (err: unknown) {

@@ -18,6 +18,8 @@ public class JavaInstrumenter {
         }
     }
 
+    private static String srcText = "";
+
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
             System.err.println("Usage: JavaInstrumenter <input.java> <output.java>");
@@ -26,6 +28,7 @@ public class JavaInstrumenter {
         Path inPath = Path.of(args[0]);
         Path outPath = Path.of(args[1]);
         String source = Files.readString(inPath, StandardCharsets.UTF_8);
+        srcText = source;
 
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> diags = new DiagnosticCollector<>();
@@ -137,7 +140,11 @@ public class JavaInstrumenter {
 
             if (stmt instanceof VariableTree vt) {
                 scope.add(vt.getName().toString());
-                edits.add(new Edit(e, e, buildTraceCall(line, scope)));
+                int k = Math.min(e, srcText.length()) - 1;
+                while (k >= 0 && Character.isWhitespace(srcText.charAt(k))) k--;
+                if (k >= 0 && srcText.charAt(k) == ';') {
+                    edits.add(new Edit(e, e, buildTraceCall(line, scope)));
+                }
             } else if (stmt instanceof BlockTree bt) {
                 walkStatements(bt.getStatements(), scope, unit, pos, lines, edits);
             } else if (stmt instanceof IfTree it) {

@@ -7,9 +7,9 @@ import { SplitDivider } from './components/ResizableSplit';
 import { VisualizerCanvas } from './components/visualizers/VisualizerCanvas';
 import { compactTraceFrames, type StepDetailMode } from './engine/compactTrace';
 import { detectSceneForFrames, parseVizHints } from './engine/detector';
-import { runTrace } from './engine/runner';
+import { getDefaultTraceClient, runTrace } from './engine/runner';
 import { STARTER_CODE } from './presets/starters';
-import type { QuestionType, SupportedLanguage, TraceFrame } from './types/trace';
+import type { QuestionType, StepMarkerKind, SupportedLanguage, TraceFrame } from './types/trace';
 
 const DEFAULT_LEFT_PCT = 42;
 const DEFAULT_INSPECTOR_H = 190;
@@ -39,6 +39,8 @@ export function App() {
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('auto');
   const [speedMs, setSpeedMs] = useState<number>(1200);
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [isSlowRun, setIsSlowRun] = useState<boolean>(false);
+  const [backendStatus, setBackendStatus] = useState<'waking' | 'ready' | 'offline'>('waking');
   const [error, setError] = useState<string | undefined>(undefined);
   const [truncatedReason, setTruncatedReason] = useState<'MAX_STEPS' | 'TIMEOUT' | null>(null);
 
@@ -98,6 +100,27 @@ export function App() {
     }
   }, [themePref]);
 
+  useEffect(() => {
+    if (typeof fetch !== 'function') {
+      setBackendStatus('offline');
+      return;
+    }
+    let cancelled = false;
+    const ping = async () => {
+      const ok = await getDefaultTraceClient().health();
+      if (cancelled) return;
+      if (ok) {
+        setBackendStatus('ready');
+      } else {
+        setBackendStatus('offline');
+      }
+    };
+    void ping();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const frames = useMemo(
     () => compactTraceFrames(rawFrames, stepDetail, code),
     [rawFrames, stepDetail, code]
@@ -107,17 +130,30 @@ export function App() {
     async (targetLang: SupportedLanguage = language, targetCode: string = code, targetStdin: string = stdin) => {
       setIsPlaying(false);
       setIsRunning(true);
+      setIsSlowRun(false);
       setError(undefined);
       setTruncatedReason(null);
 
-      const res = await runTrace(targetLang, targetCode, targetStdin);
-      setIsRunning(false);
-      setRawFrames(res.frames);
-      setCurrentStep(0);
-      setError(res.error);
-      setTruncatedReason(res.truncatedReason);
-      if (res.frames.length > 0 && res.status === 'ok' && playbackMode === 'auto') {
-        setIsPlaying(true);
+      const slowTimer = setTimeout(() => {
+        setIsSlowRun(true);
+      }, 3000);
+
+      try {
+        const res = await runTrace(targetLang, targetCode, targetStdin);
+        setRawFrames(res.frames);
+        setCurrentStep(0);
+        setError(res.error);
+        setTruncatedReason(res.truncatedReason);
+        if (res.status === 'ok' && targetLang !== 'javascript') {
+          setBackendStatus('ready');
+        }
+        if (res.frames.length > 0 && res.status === 'ok' && playbackMode === 'auto') {
+          setIsPlaying(true);
+        }
+      } finally {
+        clearTimeout(slowTimer);
+        setIsSlowRun(false);
+        setIsRunning(false);
       }
     },
     [language, code, stdin, playbackMode]
@@ -170,7 +206,42 @@ export function App() {
     return detectSceneForFrames(frames, hints, code, questionType);
   }, [frames, code, questionType]);
 
+  const stepMarkers = useMemo(
+    () =>
+      scenes.map((sc) => {
+        const hasSwap = sc.arrays.some((a) => a.swappedIndices !== null);
+        const hasWrite =
+          sc.arrays.some((a) => a.writtenIndex !== null) ||
+          sc.strings.some((s) => s.writtenIndex !== null) ||
+          (sc.grids?.some((g) => g.changedCells.length > 0) ?? false);
+        const hasPush =
+          sc.stacks.some((st) => st.op === 'push') ||
+          sc.queues.some((q) => q.op === 'enqueue') ||
+          (sc.maps?.some((m) => m.entries.some((e) => e.isNew || e.changed)) ?? false) ||
+          (sc.sets?.some((s) => s.items.some((i) => i.isNew)) ?? false);
+        const hasPop =
+          sc.stacks.some((st) => st.op === 'pop') || sc.queues.some((q) => q.op === 'dequeue');
+        const hasReturn =
+          sc.recursion?.op === 'pop' || Boolean(sc.recursion?.callTree?.returningEdge);
+
+        const kind: StepMarkerKind = hasSwap
+          ? 'swap'
+          : hasWrite
+            ? 'write'
+            : hasPush
+              ? 'push'
+              : hasPop
+                ? 'pop'
+                : hasReturn
+                  ? 'return'
+                  : 'normal';
+        return { kind, label: sc.stepDescription };
+      }),
+    [scenes]
+  );
+
   const currentFrame = frames[currentStep];
+  const prevFrame = currentStep > 0 ? frames[currentStep - 1] : undefined;
   const currentScene = scenes[currentStep] ?? {
     arrays: [],
     strings: [],
@@ -178,6 +249,11 @@ export function App() {
     queues: [],
     linkedLists: [],
     trees: [],
+    maps: [],
+    sets: [],
+    grids: [],
+    heaps: [],
+    graphs: [],
     recursion: null,
     math: null,
     actionSummary: [],
@@ -218,8 +294,37 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          <span
+            role="status"
+            aria-label="Backend connection status"
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+            style={{
+              backgroundColor: 'var(--surface-muted)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                backendStatus === 'ready'
+                  ? 'bg-emerald-500'
+                  : backendStatus === 'waking'
+                    ? 'bg-amber-500 animate-pulse'
+                    : 'bg-slate-400'
+              }`}
+            />
+            {isRunning && isSlowRun
+              ? 'Waking backend…'
+              : backendStatus === 'ready'
+                ? 'Backend ready'
+                : backendStatus === 'waking'
+                  ? 'Waking backend…'
+                  : 'Local JS ready'}
+          </span>
+
           <span className="hidden text-xs xl:inline" style={{ color: 'var(--text-secondary)' }}>
-            Shortcuts: <kbd className="rounded border px-1 py-0.5 text-[10px]">Space</kbd> Play/Pause ·{' '}
+            Shortcuts: <kbd className="rounded border px-1 py-0.5 text-[10px]">Ctrl/⌘+Enter</kbd> Run ·{' '}
+            <kbd className="rounded border px-1 py-0.5 text-[10px]">Space</kbd> Play/Pause ·{' '}
             <kbd className="rounded border px-1 py-0.5 text-[10px]">←</kbd>{' '}
             <kbd className="rounded border px-1 py-0.5 text-[10px]">→</kbd> Step
           </span>
@@ -268,6 +373,7 @@ export function App() {
             stdin={stdin}
             activeLine={currentFrame?.line}
             isRunning={isRunning}
+            isWakingBackend={isRunning && isSlowRun}
             isDark={isDark}
             onLanguageChange={handleLanguageChange}
             onQuestionTypeChange={setQuestionType}
@@ -305,6 +411,7 @@ export function App() {
             speedMs={speedMs}
             playbackMode={playbackMode}
             stepDetail={stepDetail}
+            stepMarkers={stepMarkers}
             onPlaybackModeChange={(mode) => {
               setPlaybackMode(mode);
               if (mode === 'step') {
@@ -338,6 +445,7 @@ export function App() {
               error={error}
               truncatedReason={truncatedReason}
               isRunning={isRunning}
+              isFinalStep={frames.length > 0 && currentStep === frames.length - 1}
             />
           </div>
 
@@ -357,7 +465,7 @@ export function App() {
           />
 
           <div className="shrink-0 overflow-hidden" style={{ height: `${inspectorHeight}px` }}>
-            <InspectorPane frame={currentFrame} />
+            <InspectorPane frame={currentFrame} prevFrame={prevFrame} />
           </div>
         </div>
       </main>

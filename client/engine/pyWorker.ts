@@ -98,11 +98,23 @@ def _build_leetcode_args(method, stdin_text):
             obj = _build_list(vals)
             args.append(obj)
             watch["listHead" if "listHead" not in watch else f"list_{arg_idx}"] = obj
-        elif "str" in ann or low in ("s", "word", "text"):
+        elif "List[" in ann or "list[" in ann or "Sequence[" in ann or ann in ("list", "<class 'list'>"):
+            val = json.loads(raw) if raw else [2, 7, 11, 15]
+            args.append(val)
+            watch[pname] = val
+        elif ann in ("str", "<class 'str'>") or (not ann and low in ("s", "word", "text", "str")):
             val = json.loads(raw) if (raw and raw.startswith('"')) else (raw or "abcabcbb")
             args.append(val)
             watch[pname] = val
-        elif "int" in ann or low in ("target", "k", "n", "val"):
+        elif ann in ("bool", "<class 'bool'>"):
+            val = (raw.lower() == "true") if raw else False
+            args.append(val)
+            watch[pname] = val
+        elif ann in ("float", "<class 'float'>"):
+            val = float(raw) if raw else 0.0
+            args.append(val)
+            watch[pname] = val
+        elif ann in ("int", "<class 'int'>") or (not ann and low in ("target", "k", "n", "val")):
             val = int(raw) if raw else (9 if "target" in low else 5)
             args.append(val)
             watch[pname] = val
@@ -181,10 +193,15 @@ def _run_dsa_trace(user_code, stdin_text, max_steps):
                     entry["entries"].append([str(k), sv])
             return {"ref": hid}
 
-        if hasattr(val, "__dict__"):
+        if hasattr(val, "__dict__") or hasattr(val, "__slots__"):
             entry = {"kind": "object", "typeName": type(val).__name__, "fields": {}}
             heap[hid] = entry
-            for k, v in list(vars(val).items())[:40]:
+            items_kv = list(vars(val).items()) if hasattr(val, "__dict__") else [
+                (slot, getattr(val, slot))
+                for slot in (val.__slots__ if isinstance(val.__slots__, (list, tuple)) else [val.__slots__])
+                if hasattr(val, slot)
+            ]
+            for k, v in items_kv[:40]:
                 if k.startswith("__"):
                     continue
                 sv = serialize_val(v, heap, id_map, counter)
@@ -192,7 +209,10 @@ def _run_dsa_trace(user_code, stdin_text, max_steps):
                     entry["fields"][k] = sv
             return {"ref": hid}
 
-        return repr(val)
+        raw_repr = repr(val)
+        if " at 0x" in raw_repr and raw_repr.startswith("<") and raw_repr.endswith(">"):
+            return f"<{type(val).__name__}>"
+        return raw_repr
 
     def capture(frame, event_kind):
         if len(frames) >= max_steps:
@@ -290,7 +310,20 @@ def _run_dsa_trace(user_code, stdin_text, max_steps):
                 if not name.startswith("_")
             ]
             if methods:
-                mname, mfn = methods[0]
+                methods.sort(key=lambda pair: getattr(getattr(pair[1], "__code__", None), "co_firstlineno", 0))
+                if len(methods) > 1:
+                    called_self = set()
+                    for name, _ in methods:
+                        if f"self.{name}(" in user_code:
+                            called_self.add(name)
+                    def _py_entry_score(pair):
+                        mname, _fn = pair
+                        is_called = mname in called_self
+                        looks_helper = any(mname.lower().startswith(p) for p in ("helper", "dfs", "bfs", "backtrack", "recurse", "compute", "calc", "check", "partition", "merge"))
+                        return (1 if not is_called else 0, 1 if not looks_helper else 0)
+                    mname, mfn = max(methods, key=_py_entry_score)
+                else:
+                    mname, mfn = methods[0]
                 sol_inst = sol_cls()
                 bound = getattr(sol_inst, mname)
                 call_args, watch = _build_leetcode_args(mfn, stdin_text)

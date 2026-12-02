@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import * as d3 from 'd3';
 import { motion } from 'framer-motion';
-import { Maximize2, ZoomIn } from 'lucide-react';
 import type { TreeModel, TreeNodeDatum } from '../../types/trace';
+import { ZoomPanControls, ZoomPanViewport, useZoomPan } from './ZoomPanControls';
 
 interface Props {
   model: TreeModel;
@@ -13,7 +13,8 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
   const { name, root, kind = 'data', returningEdge } = model;
   const isRecursionTree = kind === 'recursion';
   const animDuration = Math.min(0.4, Math.max(0.16, (speedMs / 1000) * 0.5));
-  const [fitToView, setFitToView] = useState(true);
+  const zoomPan = useZoomPan(true);
+  const { fitToView, zoom } = zoomPan;
 
   const nodeR = isRecursionTree ? 25 : 22;
 
@@ -49,6 +50,7 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
         value: n.data.value,
         pointers: n.data.pointers,
         highlighted: n.data.highlighted,
+        visitState: n.data.visitState,
         status: n.data.status ?? 'default',
         returnLabel: n.data.returnLabel,
         hasChildren: (n.children?.length ?? 0) > 0,
@@ -65,7 +67,7 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
       y1: l.source.y + padTop,
       x2: l.target.x + offsetX,
       y2: l.target.y + padTop,
-      active: l.target.data.highlighted || l.target.data.status === 'active',
+      active: l.target.data.highlighted || l.target.data.status === 'active' || l.target.data.visitState === 'visiting',
     }));
 
     return { width, height, nodes, links, posById };
@@ -73,6 +75,8 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
 
   const retFrom = returningEdge && layout ? layout.posById.get(returningEdge.fromId) : undefined;
   const retTo = returningEdge && layout ? layout.posById.get(returningEdge.toId) : undefined;
+  const hasVisitStates =
+    !isRecursionTree && Boolean(layout?.nodes.some((n) => n.visitState !== undefined));
 
   return (
     <section
@@ -112,25 +116,21 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setFitToView((v) => !v)}
-            aria-pressed={fitToView}
-            className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium hover:bg-indigo-500/10"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {fitToView ? (
-              <>
-                <ZoomIn className="h-3 w-3" aria-hidden="true" />
-                1:1 Size
-              </>
-            ) : (
-              <>
-                <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                Fit All
-              </>
-            )}
-          </button>
+          {hasVisitStates && (
+            <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Visiting
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-teal-500" /> Queued
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Visited
+              </span>
+            </div>
+          )}
+
+          <ZoomPanControls state={zoomPan} />
         </div>
       </div>
 
@@ -139,14 +139,14 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
           Empty tree (null)
         </div>
       ) : (
-        <div className={fitToView ? 'w-full overflow-hidden' : 'overflow-auto max-h-[520px]'}>
+        <ZoomPanViewport state={zoomPan}>
           <svg
             role="img"
             aria-label={`${isRecursionTree ? 'Recursion tree' : 'Tree'} ${name}`}
             viewBox={`0 0 ${layout.width} ${layout.height}`}
             preserveAspectRatio="xMidYMid meet"
-            width={fitToView ? undefined : layout.width}
-            height={fitToView ? undefined : layout.height}
+            width={fitToView ? undefined : Math.round(layout.width * zoom)}
+            height={fitToView ? undefined : Math.round(layout.height * zoom)}
             style={fitToView ? { width: '100%', height: 'auto', maxHeight: '460px' } : undefined}
             className="mx-auto block"
           >
@@ -284,6 +284,12 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
                 'fill-slate-100 stroke-slate-300 dark:fill-slate-800 dark:stroke-slate-600';
               if (node.status === 'returning') {
                 circleClass = 'fill-amber-500/25 stroke-amber-500';
+              } else if (node.visitState === 'visiting') {
+                circleClass = 'fill-amber-500/25 stroke-amber-500';
+              } else if (node.visitState === 'queued') {
+                circleClass = 'fill-teal-500/20 stroke-teal-500';
+              } else if (node.visitState === 'visited') {
+                circleClass = 'fill-emerald-500/15 stroke-emerald-500';
               } else if (node.highlighted || node.status === 'active') {
                 circleClass = 'fill-indigo-500/20 stroke-indigo-500';
               } else if (node.status === 'returned') {
@@ -378,7 +384,7 @@ export function TreeVisualizer({ model, speedMs = 1200 }: Props) {
               );
             })}
           </svg>
-        </div>
+        </ZoomPanViewport>
       )}
     </section>
   );

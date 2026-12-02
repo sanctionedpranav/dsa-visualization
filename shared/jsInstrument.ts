@@ -444,6 +444,26 @@ function buildJsList(vals: number[]): DefaultListNode | null {
   return head;
 }
 
+function collectJsCalledNames(node: unknown, out: Set<string>): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectJsCalledNames(item, out);
+    return;
+  }
+  const ast = node as AstNode;
+  if (ast.type === 'CallExpression') {
+    const callee = ast.callee as AstNode | undefined;
+    if (callee?.type === 'Identifier' && callee.name) out.add(String(callee.name));
+    if (callee?.type === 'MemberExpression' && (callee.property as AstNode)?.name) {
+      out.add(String((callee.property as AstNode).name));
+    }
+  }
+  for (const key of Object.keys(ast)) {
+    if (key === 'loc' || key === 'start' || key === 'end') continue;
+    collectJsCalledNames(ast[key], out);
+  }
+}
+
 function findJsLeetCodeTarget(code: string): { kind: 'fn' | 'solution'; name: string; params: string[] } | null {
   try {
     const ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'script' }) as unknown as AstNode;
@@ -451,24 +471,30 @@ function findJsLeetCodeTarget(code: string): { kind: 'fn' | 'solution'; name: st
     const hasTopLevelCall = body.some((s) => s.type === 'ExpressionStatement');
     if (hasTopLevelCall) return null;
 
+    const calledNames = new Set<string>();
+    collectJsCalledNames(body, calledNames);
+    const candidates: Array<{ kind: 'fn' | 'solution'; name: string; params: string[]; idx: number }> = [];
+
     for (const s of body) {
       if (s.type === 'ClassDeclaration' && (s.id as AstNode)?.name === 'Solution') {
         const clsBody = (s.body as AstNode)?.body as AstNode[];
-        const method = clsBody?.find((m) => m.type === 'MethodDefinition' && m.kind === 'method');
-        if (method) {
+        const methods = clsBody?.filter((m) => m.type === 'MethodDefinition' && m.kind === 'method') || [];
+        methods.forEach((method, idx) => {
           const mname = String((method.key as AstNode).name);
           const params = (((method.value as AstNode).params as AstNode[]) || [])
             .map((p) => (p.type === 'Identifier' ? String(p.name) : 'arg'))
             .filter(Boolean);
-          return { kind: 'solution', name: mname, params };
-        }
+          candidates.push({ kind: 'solution', name: mname, params, idx });
+        });
+        break;
       }
       if (s.type === 'FunctionDeclaration' && s.id) {
         const fname = String((s.id as AstNode).name);
+        if (fname === 'TreeNode' || fname === 'ListNode') continue;
         const params = ((s.params as AstNode[]) || []).map((p) =>
           p.type === 'Identifier' ? String(p.name) : 'arg'
         );
-        return { kind: 'fn', name: fname, params };
+        candidates.push({ kind: 'fn', name: fname, params, idx: candidates.length });
       }
       if (s.type === 'VariableDeclaration') {
         for (const d of (s.declarations as AstNode[]) || []) {
@@ -482,15 +508,30 @@ function findJsLeetCodeTarget(code: string): { kind: 'fn' | 'solution'; name: st
             const params = ((init.params as AstNode[]) || []).map((p) =>
               p.type === 'Identifier' ? String(p.name) : 'arg'
             );
-            return { kind: 'fn', name: fname, params };
+            candidates.push({ kind: 'fn', name: fname, params, idx: candidates.length });
           }
         }
       }
     }
+
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) {
+      const { kind, name, params } = candidates[0];
+      return { kind, name, params };
+    }
+    const score = (c: { name: string; idx: number }) => {
+      const isCalled = calledNames.has(c.name) ? 0 : 10;
+      const notHelper = /^(?:helper|dfs|bfs|backtrack|recurse|compute|calc|check|partition|merge|remove)/i.test(c.name)
+        ? 0
+        : 5;
+      return isCalled + notHelper - c.idx * 0.01;
+    };
+    candidates.sort((a, b) => score(b) - score(a));
+    const best = candidates[0];
+    return { kind: best.kind, name: best.name, params: best.params };
   } catch {
     return null;
   }
-  return null;
 }
 
 const defaultCompileFn: JsCompileFn = (paramNames, bodySource) =>
@@ -722,6 +763,7 @@ export function executeInstrumentedJS(
             while (vals.length && vals[vals.length - 1] === null) vals.pop();
             return JSON.stringify(vals);
           }
+          if (v && typeof v === 'object') return JSON.stringify(v);
           return v;
         };
         if (__out && typeof __out === 'object' && ('next' in __out || 'left' in __out || 'right' in __out)) {

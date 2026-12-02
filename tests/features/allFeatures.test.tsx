@@ -9,6 +9,9 @@ import { SplitDivider } from '../../client/components/ResizableSplit';
 import { StackVisualizer } from '../../client/components/visualizers/StackVisualizer';
 import { StringVisualizer } from '../../client/components/visualizers/StringVisualizer';
 import { InspectorPane } from '../../client/components/InspectorPane';
+import { TreeVisualizer } from '../../client/components/visualizers/TreeVisualizer';
+import { VisualizerCanvas } from '../../client/components/visualizers/VisualizerCanvas';
+import { CodeEditorPane } from '../../client/components/CodeEditorPane';
 
 describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
   it('App renders strictly 3 resizable panes (2 SplitDividers), theme toggle, Reset Layout, Question Type, and Playback controls', () => {
@@ -35,6 +38,8 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
 
     // Reset layout button present
     expect(screen.getByRole('button', { name: /Reset Layout/i })).toBeInTheDocument();
+    // Backend status pill present
+    expect(screen.getByLabelText('Backend connection status')).toBeInTheDocument();
   });
 
   it('PlaybackBar handles Auto/Step-by-Step switching, stepping, speed, and detail mode callbacks', () => {
@@ -155,12 +160,73 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
           }}
         />
         <InspectorPane
+          prevFrame={{
+            step: 1,
+            line: 4,
+            stdout: '',
+            stack: [{ fn: 'solve', locals: { idx: 1, maxArea: 0 } }],
+            heap: {},
+          }}
           frame={{
             step: 2,
             line: 5,
             stdout: 'hello trace\n',
-            stack: [{ fn: 'solve', locals: { idx: 2 } }],
+            stack: [{ fn: 'solve', locals: { idx: 2, maxArea: 49, best: 7 } }],
             heap: {},
+          }}
+        />
+        <VisualizerCanvas
+          scene={{
+            arrays: [],
+            strings: [],
+            stacks: [],
+            queues: [],
+            linkedLists: [],
+            trees: [
+              {
+                id: 'bfs1',
+                name: 'root',
+                kind: 'data',
+                root: {
+                  id: 'r1',
+                  value: '3',
+                  pointers: [],
+                  highlighted: false,
+                  visitState: 'visited',
+                  children: [
+                    { id: 'r2', value: '9', pointers: ['node'], highlighted: true, visitState: 'visiting', children: [] },
+                    { id: 'r3', value: '20', pointers: [], highlighted: false, visitState: 'queued', children: [] },
+                  ],
+                },
+              },
+            ],
+            recursion: null,
+            math: null,
+            actionSummary: ['writer (0) < reader (4) → true'],
+            stepDescription: 'writer (0) < reader (4) → true',
+            conditionCallout: {
+              expression: 'writer < reader',
+              evaluated: 'writer (0) < reader (4)',
+              result: true,
+            },
+          }}
+          frame={{ step: 2, line: 5, stdout: '', stack: [], heap: {} }}
+          speedMs={1200}
+          isRunning={false}
+        />
+        <TreeVisualizer
+          model={{
+            id: 'tv2',
+            name: 'tree',
+            kind: 'data',
+            root: {
+              id: 't1',
+              value: '10',
+              pointers: [],
+              highlighted: false,
+              visitState: 'queued',
+              children: [],
+            },
           }}
         />
       </div>
@@ -174,6 +240,323 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
     expect(screen.getByText(/LSB \(& 1\) = 1/)).toBeInTheDocument();
     expect(screen.getByText('hello trace')).toBeInTheDocument();
     expect(screen.getByText('solve()')).toBeInTheDocument();
+    expect(screen.getByText('49')).toBeInTheDocument();
+    expect(screen.getByText('new')).toBeInTheDocument();
+    expect(screen.getByText(/✓ writer \(0\) < reader \(4\) → true/)).toBeInTheDocument();
+    expect(screen.getAllByText('Queued').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Visiting').length).toBeGreaterThan(0);
+  });
+
+  it('PlaybackBar renders clickable timeline event markers for swaps, pushes, and returns', () => {
+    const onStepChange = jest.fn();
+    render(
+      <PlaybackBar
+        totalSteps={4}
+        rawTotalSteps={4}
+        currentStep={0}
+        isPlaying={false}
+        speedMs={1200}
+        playbackMode="step"
+        stepDetail="key"
+        stepMarkers={[
+          { kind: 'normal', label: 'Start' },
+          { kind: 'swap', label: 'Swap a[0] and a[1]' },
+          { kind: 'push', label: 'Push 5' },
+          { kind: 'return', label: 'Return 10' },
+        ]}
+        onPlaybackModeChange={() => {}}
+        onStepDetailChange={() => {}}
+        onStepChange={onStepChange}
+        onTogglePlay={() => {}}
+        onSpeedChange={() => {}}
+      />
+    );
+
+    const swapMarker = screen.getByRole('button', { name: 'Jump to step 2 (swap)' });
+    fireEvent.click(swapMarker);
+    expect(onStepChange).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to step 4 (return)' }));
+    expect(onStepChange).toHaveBeenCalledWith(3);
+  });
+
+  it('CodeEditorPane renders auto-labeled LeetCode inputs, supports Ctrl+Enter run, and shows Final Result banner on canvas', () => {
+    const onStdinChange = jest.fn();
+    const onRun = jest.fn();
+    render(
+      <div>
+        <CodeEditorPane
+          language="cpp"
+          questionType="auto"
+          code={`class Solution {\npublic:\n  bool backspaceCompare(string s, string t) { return s == t; }\n};`}
+          stdin=""
+          isRunning={false}
+          isWakingBackend={false}
+          isDark={false}
+          onLanguageChange={() => {}}
+          onQuestionTypeChange={() => {}}
+          onCodeChange={() => {}}
+          onStdinChange={onStdinChange}
+          onRun={onRun}
+        />
+        <VisualizerCanvas
+          scene={{
+            arrays: [],
+            strings: [],
+            stacks: [],
+            queues: [],
+            linkedLists: [],
+            trees: [],
+            recursion: null,
+            math: null,
+            actionSummary: [],
+            stepDescription: 'Done',
+          }}
+          frame={{ step: 4, line: 3, stdout: 'Output: [[3], [9, 20]]\n', stack: [], heap: {} }}
+          speedMs={1200}
+          isRunning={false}
+          isFinalStep={true}
+        />
+      </div>
+    );
+
+    const sInput = screen.getByLabelText('s =') as HTMLInputElement;
+    expect(sInput.value).toBe('ab#c');
+    const tInput = screen.getByLabelText('t =') as HTMLInputElement;
+    expect(tInput.value).toBe('ad#c');
+
+    fireEvent.change(tInput, { target: { value: 'xy#z' } });
+    expect(onStdinChange).toHaveBeenCalledWith('ab#c\nxy#z');
+
+    fireEvent.keyDown(screen.getByLabelText('Code editor'), { key: 'Enter', ctrlKey: true });
+    expect(onRun).toHaveBeenCalled();
+
+    expect(screen.getByLabelText('Final result')).toBeInTheDocument();
+    expect(screen.getByText('Final Output')).toBeInTheDocument();
+    expect(screen.getByText('[[3], [9, 20]]')).toBeInTheDocument();
+  });
+
+  it('VisualizerCanvas renders HashMap, HashSet, 2D Grid, Heap, and Graph visualizers', () => {
+    render(
+      <VisualizerCanvas
+        scene={{
+          arrays: [],
+          strings: [],
+          stacks: [],
+          queues: [],
+          linkedLists: [],
+          trees: [],
+          maps: [
+            {
+              id: 'mp',
+              name: 'counts',
+              typeName: 'unordered_map',
+              entries: [
+                { key: 'a', value: '2', isNew: false, changed: true },
+                { key: 'b', value: '1', isNew: true, changed: false },
+              ],
+            },
+          ],
+          sets: [
+            {
+              id: 'st',
+              name: 'visitedSet',
+              typeName: 'unordered_set',
+              items: [{ value: '10', isNew: true }],
+            },
+          ],
+          grids: [
+            {
+              id: 'gr',
+              name: 'dp',
+              rows: [
+                [1, 1],
+                [1, 2],
+              ],
+              activeCell: [1, 1],
+              changedCells: [[1, 1]],
+              readCells: [],
+            },
+          ],
+          heaps: [
+            {
+              id: 'hp',
+              name: 'pq',
+              typeName: 'priority_queue',
+              items: [9, 4, 2],
+              activeIndices: [0],
+              root: {
+                id: 'hp_h0',
+                value: '9',
+                pointers: ['top'],
+                highlighted: true,
+                children: [
+                  { id: 'hp_h1', value: '4', pointers: [], highlighted: false, side: 'left', children: [] },
+                  { id: 'hp_h2', value: '2', pointers: [], highlighted: false, side: 'right', children: [] },
+                ],
+              },
+            },
+          ],
+          graphs: [
+            {
+              id: 'g0',
+              name: 'adj',
+              directed: true,
+              weighted: true,
+              nodes: [
+                { id: '0', label: '0', highlighted: true },
+                { id: '1', label: '1', visited: true },
+              ],
+              edges: [{ from: '0', to: '1', weight: '7' }],
+            },
+          ],
+          recursion: null,
+          math: null,
+          actionSummary: [],
+          stepDescription: 'Inspect collections',
+        }}
+        frame={{ step: 1, line: 1, stdout: '', stack: [], heap: {} }}
+        speedMs={1200}
+        isRunning={false}
+      />
+    );
+
+    expect(screen.getByLabelText('HashMap counts')).toBeInTheDocument();
+    expect(screen.getByLabelText('HashSet visitedSet')).toBeInTheDocument();
+    expect(screen.getByLabelText('Grid dp')).toBeInTheDocument();
+    expect(screen.getByLabelText('Heap pq')).toBeInTheDocument();
+    expect(screen.getByLabelText('Graph adj')).toBeInTheDocument();
+    expect(screen.getByText('2 × 2')).toBeInTheDocument();
+  });
+
+  it('LinkedListVisualizer and TreeVisualizer provide interactive zoom/pan controls and Array/String render sliding window brackets', () => {
+    const listModel = {
+      id: 'll_wide',
+      name: 'head',
+      hasCycle: false,
+      nodes: [1, 2, 3, 4, 5, 6].map((v, i, arr) => ({
+        id: `n${v}`,
+        value: String(v),
+        nextId: i + 1 < arr.length ? `n${arr[i + 1]}` : null,
+        prevId: null,
+        pointers: i === 0 ? ['head'] : [],
+        highlighted: false,
+      })),
+    };
+    const recTreeModel = {
+      id: 'rec_wide',
+      name: 'fib(...) recursion tree',
+      kind: 'recursion' as const,
+      returningEdge: null,
+      root: {
+        id: 'rt0',
+        value: '4',
+        pointers: [],
+        highlighted: true,
+        status: 'active' as const,
+        children: [
+          { id: 'rt1', value: '3', pointers: [], highlighted: false, children: [] },
+          { id: 'rt2', value: '2', pointers: [], highlighted: false, children: [] },
+        ],
+      },
+    };
+    render(
+      <VisualizerCanvas
+        scene={{
+          arrays: [
+            {
+              id: 'arr_win',
+              name: 'nums',
+              values: [1, 3, 2, 5, 4],
+              itemIds: ['i0', 'i1', 'i2', 'i3', 'i4'],
+              pointers: [
+                { name: 'left', index: 1 },
+                { name: 'right', index: 3 },
+              ],
+              highlights: [1, 3],
+              comparedIndices: [1, 3],
+              comparePair: [1, 3],
+              swappedIndices: null,
+              writtenIndex: null,
+              windowRange: [1, 3],
+            },
+          ],
+          strings: [
+            {
+              id: 'str_win',
+              name: 's',
+              chars: ['a', 'b', 'c', 'a', 'b'],
+              pointers: [
+                { name: 'left', index: 0 },
+                { name: 'right', index: 2 },
+              ],
+              highlights: [0, 2],
+              comparePair: null,
+              writtenIndex: null,
+              windowRange: [0, 2],
+              fullValue: 'abcab',
+            },
+          ],
+          stacks: [],
+          queues: [],
+          linkedLists: [listModel],
+          trees: [],
+          recursion: {
+            frames: [{ depth: 1, fn: 'fib', summary: 'n=4', isActive: true, isRecursive: true }],
+            hasRecursion: true,
+            hasMultiBranch: true,
+            op: null,
+            phase: 'building',
+            maxDepth: 2,
+            callTree: recTreeModel,
+          },
+          math: null,
+          actionSummary: [],
+          stepDescription: 'Sliding window & zoom controls',
+        }}
+        frame={{ step: 1, line: 1, stdout: '', stack: [], heap: {} }}
+        speedMs={1200}
+        isRunning={false}
+      />
+    );
+
+    // Zoom controls on both LinkedListVisualizer and Recursion TreeVisualizer
+    const zoomInButtons = screen.getAllByRole('button', { name: 'Zoom in' });
+    expect(zoomInButtons.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(zoomInButtons[0]);
+    expect(screen.getByText('120%')).toBeInTheDocument();
+
+    const resetBtn = screen.getByRole('button', { name: 'Reset zoom and pan' });
+    fireEvent.click(resetBtn);
+    expect(screen.queryByText('120%')).toBeNull();
+
+    // Sliding window brackets on both ArrayVisualizer (alongside COMPARE) and StringVisualizer
+    expect(screen.getByLabelText('Sliding window [1..3]')).toBeInTheDocument();
+    expect(screen.getByLabelText('Sliding window [0..2]')).toBeInTheDocument();
+    expect(screen.getAllByText('Window').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('CodeEditorPane warns when pasted Java code does not match selected C++ language and offers 1-click switch', () => {
+    const onLanguageChange = jest.fn();
+    render(
+      <CodeEditorPane
+        language="cpp"
+        questionType="auto"
+        code={`class Solution {\n  public ListNode partition(ListNode head, int x) {\n    ListNode left = new ListNode(0);\n    return left.next;\n  }\n}`}
+        stdin=""
+        isRunning={false}
+        isDark={false}
+        onLanguageChange={onLanguageChange}
+        onQuestionTypeChange={() => {}}
+        onCodeChange={() => {}}
+        onStdinChange={() => {}}
+        onRun={() => {}}
+      />
+    );
+
+    expect(screen.getByLabelText('Language mismatch hint')).toBeInTheDocument();
+    const switchBtn = screen.getByRole('button', { name: 'Switch to Java' });
+    fireEvent.click(switchBtn);
+    expect(onLanguageChange).toHaveBeenCalledWith('java');
   });
 });
 

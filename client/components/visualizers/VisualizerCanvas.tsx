@@ -1,6 +1,11 @@
+import { CheckCircle2 } from 'lucide-react';
 import type { DetectedScene, TraceFrame } from '../../types/trace';
 import { ArrayVisualizer } from './ArrayVisualizer';
+import { GraphVisualizer } from './GraphVisualizer';
+import { GridVisualizer } from './GridVisualizer';
+import { HeapVisualizer } from './HeapVisualizer';
 import { LinkedListVisualizer } from './LinkedListVisualizer';
+import { HashMapVisualizer, HashSetVisualizer } from './MapSetVisualizer';
 import { MathVisualizer } from './MathVisualizer';
 import { QueueVisualizer } from './QueueVisualizer';
 import { RecursionVisualizer } from './RecursionVisualizer';
@@ -15,6 +20,7 @@ interface Props {
   error?: string;
   truncatedReason?: 'MAX_STEPS' | 'TIMEOUT' | null;
   isRunning: boolean;
+  isFinalStep?: boolean;
 }
 
 export function VisualizerCanvas({
@@ -24,13 +30,26 @@ export function VisualizerCanvas({
   error,
   truncatedReason,
   isRunning,
+  isFinalStep = false,
 }: Props) {
+  const rawStdout = frame?.stdout ?? '';
+  const outputMatch = rawStdout.match(/^Output:\s*(.+)$/m);
+  const finalOutputText = outputMatch
+    ? outputMatch[1].trim()
+    : isFinalStep && rawStdout.trim()
+      ? rawStdout.trim()
+      : null;
   const hasOtherVisualsBesideRecursion =
     scene.recursion !== null &&
     (scene.recursion.callTree !== null ||
       scene.trees.length > 0 ||
+      (scene.graphs?.length ?? 0) > 0 ||
+      (scene.heaps?.length ?? 0) > 0 ||
+      (scene.grids?.length ?? 0) > 0 ||
       scene.arrays.length > 0 ||
       scene.strings.length > 0 ||
+      (scene.maps?.length ?? 0) > 0 ||
+      (scene.sets?.length ?? 0) > 0 ||
       scene.stacks.length > 0 ||
       scene.queues.length > 0 ||
       scene.linkedLists.length > 0);
@@ -42,6 +61,11 @@ export function VisualizerCanvas({
     scene.queues.length > 0 ||
     scene.linkedLists.length > 0 ||
     scene.trees.length > 0 ||
+    (scene.maps?.length ?? 0) > 0 ||
+    (scene.sets?.length ?? 0) > 0 ||
+    (scene.grids?.length ?? 0) > 0 ||
+    (scene.heaps?.length ?? 0) > 0 ||
+    (scene.graphs?.length ?? 0) > 0 ||
     scene.recursion !== null ||
     scene.math !== null;
 
@@ -75,13 +99,26 @@ export function VisualizerCanvas({
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             <span className="shrink-0 rounded-md bg-indigo-600 px-2 py-0.5 font-mono text-xs font-semibold text-white">
               ▶ Line {frame.line}
             </span>
             <span className="truncate font-mono text-xs font-medium">
               {scene.stepDescription || `Line ${frame.line}`}
             </span>
+            {scene.conditionCallout && (
+              <span
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
+                  scene.conditionCallout.result
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                }`}
+                title={scene.conditionCallout.expression}
+              >
+                {scene.conditionCallout.result ? '✓' : '✕'} {scene.conditionCallout.evaluated} →{' '}
+                {String(scene.conditionCallout.result)}
+              </span>
+            )}
           </div>
           {scene.actionSummary.length > 1 && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -99,6 +136,24 @@ export function VisualizerCanvas({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {isFinalStep && finalOutputText && (
+        <div
+          role="status"
+          aria-label="Final result"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 shadow-xs"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+              {outputMatch ? 'Final Output' : 'Console Result'}
+            </span>
+          </div>
+          <code className="font-mono text-sm font-bold text-emerald-900 dark:text-emerald-100 break-all">
+            {finalOutputText}
+          </code>
         </div>
       )}
 
@@ -151,11 +206,26 @@ export function VisualizerCanvas({
                 {scene.trees.map((tree) => (
                   <TreeVisualizer key={tree.id} model={tree} speedMs={speedMs} />
                 ))}
+                {scene.graphs?.map((g) => (
+                  <GraphVisualizer key={g.id + g.name} model={g} speedMs={speedMs} />
+                ))}
+                {scene.heaps?.map((h) => (
+                  <HeapVisualizer key={h.id + h.name} model={h} speedMs={speedMs} />
+                ))}
+                {scene.grids?.map((gr) => (
+                  <GridVisualizer key={gr.id + gr.name} model={gr} speedMs={speedMs} />
+                ))}
                 {scene.arrays.map((arr) => (
                   <ArrayVisualizer key={arr.id + arr.name} model={arr} speedMs={speedMs} />
                 ))}
                 {scene.strings.map((strModel) => (
                   <StringVisualizer key={strModel.id + strModel.name} model={strModel} speedMs={speedMs} />
+                ))}
+                {scene.maps?.map((mp) => (
+                  <HashMapVisualizer key={mp.id + mp.name} model={mp} speedMs={speedMs} />
+                ))}
+                {scene.sets?.map((st) => (
+                  <HashSetVisualizer key={st.id + st.name} model={st} speedMs={speedMs} />
                 ))}
                 {scene.stacks.map((st) => (
                   <StackVisualizer key={st.id + st.name} model={st} speedMs={speedMs} />
@@ -176,11 +246,26 @@ export function VisualizerCanvas({
               {scene.trees.map((tree) => (
                 <TreeVisualizer key={tree.id} model={tree} speedMs={speedMs} />
               ))}
+              {scene.graphs?.map((g) => (
+                <GraphVisualizer key={g.id + g.name} model={g} speedMs={speedMs} />
+              ))}
+              {scene.heaps?.map((h) => (
+                <HeapVisualizer key={h.id + h.name} model={h} speedMs={speedMs} />
+              ))}
+              {scene.grids?.map((gr) => (
+                <GridVisualizer key={gr.id + gr.name} model={gr} speedMs={speedMs} />
+              ))}
               {scene.arrays.map((arr) => (
                 <ArrayVisualizer key={arr.id + arr.name} model={arr} speedMs={speedMs} />
               ))}
               {scene.strings.map((strModel) => (
                 <StringVisualizer key={strModel.id + strModel.name} model={strModel} speedMs={speedMs} />
+              ))}
+              {scene.maps?.map((mp) => (
+                <HashMapVisualizer key={mp.id + mp.name} model={mp} speedMs={speedMs} />
+              ))}
+              {scene.sets?.map((st) => (
+                <HashSetVisualizer key={st.id + st.name} model={st} speedMs={speedMs} />
               ))}
               {scene.stacks.map((st) => (
                 <StackVisualizer key={st.id + st.name} model={st} speedMs={speedMs} />

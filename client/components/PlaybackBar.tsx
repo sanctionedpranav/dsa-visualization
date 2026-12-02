@@ -1,7 +1,13 @@
 import { Pause, Play, RotateCcw, SkipBack, SkipForward, StepBack, StepForward } from 'lucide-react';
 import type { StepDetailMode } from '../engine/compactTrace';
+import type { StepMarkerKind } from '../types/trace';
 
 export type PlaybackMode = 'auto' | 'step';
+
+export interface StepMarker {
+  kind: StepMarkerKind;
+  label?: string;
+}
 
 interface Props {
   totalSteps: number;
@@ -12,12 +18,21 @@ interface Props {
   speedMs: number;
   playbackMode: PlaybackMode;
   stepDetail: StepDetailMode;
+  stepMarkers?: StepMarker[];
   onPlaybackModeChange: (mode: PlaybackMode) => void;
   onStepDetailChange: (mode: StepDetailMode) => void;
   onStepChange: (step: number) => void;
   onTogglePlay: () => void;
   onSpeedChange: (ms: number) => void;
 }
+
+const MARKER_COLOR: Record<Exclude<StepMarkerKind, 'normal'>, string> = {
+  swap: 'bg-amber-500',
+  write: 'bg-indigo-500',
+  push: 'bg-teal-500',
+  pop: 'bg-rose-500',
+  return: 'bg-emerald-500',
+};
 
 export function PlaybackBar({
   totalSteps,
@@ -28,6 +43,7 @@ export function PlaybackBar({
   speedMs,
   playbackMode,
   stepDetail,
+  stepMarkers = [],
   onPlaybackModeChange,
   onStepDetailChange,
   onStepChange,
@@ -168,16 +184,37 @@ export function PlaybackBar({
           Step {totalSteps > 0 ? currentStep + 1 : 0}/{totalSteps}
           {currentLine ? ` · L${currentLine}` : ''}
         </label>
-        <input
-          id="step-scrubber"
-          type="range"
-          min={0}
-          max={maxIdx}
-          value={Math.min(currentStep, maxIdx)}
-          disabled={disabled}
-          onChange={(e) => onStepChange(Number(e.target.value))}
-          className="w-full cursor-pointer"
-        />
+        <div className="relative flex flex-1 flex-col justify-center">
+          <input
+            id="step-scrubber"
+            type="range"
+            min={0}
+            max={maxIdx}
+            value={Math.min(currentStep, maxIdx)}
+            disabled={disabled}
+            onChange={(e) => onStepChange(Number(e.target.value))}
+            className="w-full cursor-pointer"
+          />
+          {totalSteps > 1 && stepMarkers.some((m) => m.kind !== 'normal') && (
+            <div aria-label="Timeline event markers" className="relative mt-0.5 h-2 w-full">
+              {stepMarkers.slice(0, totalSteps).map((m, idx) => {
+                if (m.kind === 'normal') return null;
+                const pct = (idx / Math.max(1, maxIdx)) * 100;
+                return (
+                  <button
+                    key={`${idx}-${m.kind}`}
+                    type="button"
+                    onClick={() => onStepChange(idx)}
+                    title={`Step ${idx + 1}: ${m.label || m.kind}`}
+                    aria-label={`Jump to step ${idx + 1} (${m.kind})`}
+                    className={`absolute top-0 h-2 w-1.5 -translate-x-1/2 rounded-xs opacity-80 hover:scale-125 hover:opacity-100 ${MARKER_COLOR[m.kind]}`}
+                    style={{ left: `${pct}%` }}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
