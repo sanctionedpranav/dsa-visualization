@@ -4,6 +4,7 @@ Clang AST-based C/C++ instrumenter and trace runtime generator.
 Supports both standalone programs (with main()) and LeetCode-style snippets
 (e.g., `class Solution { ... };` without main() or standard #includes).
 """
+import hashlib
 import json
 import os
 import re
@@ -174,18 +175,25 @@ CPP_STDLIB_HEADER = """#ifndef __DSA_STDLIB_PCH
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <array>
 #include <vector>
+#include <deque>
+#include <list>
+#include <forward_list>
 #include <map>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <queue>
-#include <deque>
 #include <stack>
+#include <bitset>
+#include <tuple>
 #include <algorithm>
 #include <cmath>
 #include <climits>
 #include <numeric>
+#include <iterator>
+#include <functional>
 #include <utility>
 #include <type_traits>
 #endif
@@ -220,7 +228,7 @@ def ensure_cpp_pch() -> str | None:
     except Exception:
         pass
 
-    expected_meta = f"{ver}\n{hash(CPP_STDLIB_HEADER)}"
+    expected_meta = f"{ver}\n{hashlib.sha256(CPP_STDLIB_HEADER.encode('utf-8')).hexdigest()}"
     if os.path.exists(pch_path) and os.path.exists(meta_path):
         try:
             with open(meta_path, "r", encoding="utf-8") as mf:
@@ -267,13 +275,21 @@ def build_cpp_runtime_header(trace_path: str, stdout_path: str, max_steps: int):
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <array>
 #include <vector>
+#include <deque>
+#include <list>
+#include <forward_list>
 #include <map>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <queue>
 #include <stack>
+#include <bitset>
+#include <tuple>
+#include <iterator>
+#include <functional>
 #include <utility>
 #include <type_traits>
 #endif
@@ -362,9 +378,85 @@ inline std::unordered_map<const void*, std::size_t>& known_array_sizes() {{
     return m;
 }}
 
+template <int N>
+struct DsaRank : DsaRank<N - 1> {{}};
+template <>
+struct DsaRank<0> {{}};
+
+template <typename T>
+inline std::string dsa_val(const T& v, HeapMap& heap, IdMap& id_map, int& counter);
+
+inline std::string dsa_val(const std::vector<bool>& vec, HeapMap& heap, IdMap& id_map, int& counter);
+
+template <typename T, std::size_t N>
+inline std::string dsa_val(const T (&arr)[N], HeapMap& heap, IdMap& id_map, int& counter);
+
+template <typename Iter>
+inline std::string dsa_seq_impl(const void* ptr, Iter begin_it, Iter end_it, const char* type_name, HeapMap& heap, IdMap& id_map, int& counter) {{
+    std::string id = ptr ? ptr_id(ptr) : ("c_" + std::to_string(++counter));
+    if (ptr) {{
+        auto it = id_map.find(ptr);
+        if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
+        id_map[ptr] = id;
+    }}
+    std::string out = "{{\\"kind\\":\\"array\\",";
+    if (type_name && type_name[0]) {{
+        out += "\\"typeName\\":\\"" + std::string(type_name) + "\\",";
+    }}
+    out += "\\"items\\":[";
+    int c = 0;
+    for (auto cur = begin_it; cur != end_it && c < 200; ++cur, ++c) {{
+        if (c > 0) out += ",";
+        out += dsa_val(*cur, heap, id_map, counter);
+    }}
+    out += "]}}";
+    heap[id] = out;
+    return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+template <typename K, typename V, typename Iter>
+inline std::string dsa_map_impl(const void* ptr, Iter begin_it, Iter end_it, HeapMap& heap, IdMap& id_map, int& counter) {{
+    std::string id = ptr_id(ptr);
+    auto it = id_map.find(ptr);
+    if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
+    id_map[ptr] = id;
+    std::string out = "{{\\"kind\\":\\"map\\",\\"entries\\":[";
+    int c = 0;
+    for (auto cur = begin_it; cur != end_it && c < 100; ++cur, ++c) {{
+        if (c > 0) out += ",";
+        std::string key_str;
+        if constexpr (std::is_same_v<K, std::string>) key_str = json_escape(cur->first);
+        else if constexpr (std::is_same_v<K, char>) key_str = json_escape(std::string(1, cur->first));
+        else if constexpr (std::is_arithmetic_v<K>) key_str = json_escape(std::to_string(cur->first));
+        else key_str = json_escape("<key>");
+        out += "[" + key_str + "," + dsa_val(cur->second, heap, id_map, counter) + "]";
+    }}
+    out += "]}}";
+    heap[id] = out;
+    return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+template <typename Iter>
+inline std::string dsa_set_impl(const void* ptr, Iter begin_it, Iter end_it, HeapMap& heap, IdMap& id_map, int& counter) {{
+    std::string id = ptr_id(ptr);
+    auto it = id_map.find(ptr);
+    if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
+    id_map[ptr] = id;
+    std::string out = "{{\\"kind\\":\\"set\\",\\"items\\":[";
+    int c = 0;
+    for (auto cur = begin_it; cur != end_it && c < 100; ++cur, ++c) {{
+        if (c > 0) out += ",";
+        out += dsa_val(*cur, heap, id_map, counter);
+    }}
+    out += "]}}";
+    heap[id] = out;
+    return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+// Tier 5: Pointers (registered raw arrays & generic pointer addresses)
 template <typename T>
 inline typename std::enable_if<std::is_pointer<T>::value, std::string>::type
-dsa_val(T p, HeapMap& heap, IdMap& id_map, int& counter) {{
+dsa_dispatch(T p, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<5>) {{
     if (!p) return "null";
     using ElemT = std::remove_cv_t<std::remove_pointer_t<T>>;
     if constexpr (std::is_arithmetic_v<ElemT> && !std::is_same_v<ElemT, char>) {{
@@ -390,68 +482,156 @@ dsa_val(T p, HeapMap& heap, IdMap& id_map, int& counter) {{
     return json_escape(std::string(buf));
 }}
 
-template <typename T, std::size_t N>
-inline std::string dsa_val(T (&arr)[N], HeapMap& heap, IdMap& id_map, int& counter);
+// Tier 4: Explicit STL containers & adaptors
+template <typename T>
+inline std::string dsa_dispatch(const std::vector<T>& vec, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_seq_impl((const void*)&vec, vec.begin(), vec.end(), "", heap, id_map, counter);
+}}
 
 template <typename T>
-inline std::string dsa_val(const std::vector<T>& vec, HeapMap& heap, IdMap& id_map, int& counter);
-
-template <typename K, typename V>
-inline std::string dsa_val(const std::map<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter);
-
-template <typename K, typename V>
-inline std::string dsa_val(const std::unordered_map<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter);
+inline std::string dsa_dispatch(const std::deque<T>& dq, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_seq_impl((const void*)&dq, dq.begin(), dq.end(), "deque", heap, id_map, counter);
+}}
 
 template <typename T>
-inline std::string dsa_val(const std::set<T>& s, HeapMap& heap, IdMap& id_map, int& counter);
-
-template <typename T>
-inline std::string dsa_val(const std::unordered_set<T>& s, HeapMap& heap, IdMap& id_map, int& counter);
-
-template <typename T>
-inline std::string dsa_val(std::queue<T> q, HeapMap& heap, IdMap& id_map, int& counter);
-
-template <typename T>
-inline std::string dsa_val(std::stack<T> st, HeapMap& heap, IdMap& id_map, int& counter);
-
-template <typename A, typename B>
-inline std::string dsa_val(const std::pair<A, B>& pr, HeapMap& heap, IdMap& id_map, int& counter);
-
-inline std::string dsa_val(const std::vector<bool>& vec, HeapMap& heap, IdMap& id_map, int& counter);
+inline std::string dsa_dispatch(const std::list<T>& lst, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_seq_impl((const void*)&lst, lst.begin(), lst.end(), "", heap, id_map, counter);
+}}
 
 template <typename T, std::size_t N>
-inline std::string dsa_val(T (&arr)[N], HeapMap& heap, IdMap& id_map, int& counter) {{
-    known_array_sizes()[(const void*)arr] = N;
-    std::string id = ptr_id((const void*)arr);
-    auto it = id_map.find((const void*)arr);
-    if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
-    id_map[(const void*)arr] = id;
-    std::string out = "{{\\"kind\\":\\"array\\",\\"items\\":[";
-    std::size_t limit = N > 200 ? 200 : N;
-    for (std::size_t i = 0; i < limit; ++i) {{
-        if (i > 0) out += ",";
-        out += dsa_val(arr[i], heap, id_map, counter);
+inline std::string dsa_dispatch(const std::array<T, N>& arr, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_seq_impl((const void*)&arr, arr.begin(), arr.end(), "", heap, id_map, counter);
+}}
+
+template <typename K, typename V>
+inline std::string dsa_dispatch(const std::map<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_map_impl<K, V>((const void*)&m, m.begin(), m.end(), heap, id_map, counter);
+}}
+
+template <typename K, typename V>
+inline std::string dsa_dispatch(const std::unordered_map<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_map_impl<K, V>((const void*)&m, m.begin(), m.end(), heap, id_map, counter);
+}}
+
+template <typename K, typename V>
+inline std::string dsa_dispatch(const std::multimap<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_map_impl<K, V>((const void*)&m, m.begin(), m.end(), heap, id_map, counter);
+}}
+
+template <typename K, typename V>
+inline std::string dsa_dispatch(const std::unordered_multimap<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_map_impl<K, V>((const void*)&m, m.begin(), m.end(), heap, id_map, counter);
+}}
+
+template <typename T>
+inline std::string dsa_dispatch(const std::set<T>& s, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_set_impl((const void*)&s, s.begin(), s.end(), heap, id_map, counter);
+}}
+
+template <typename T>
+inline std::string dsa_dispatch(const std::unordered_set<T>& s, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_set_impl((const void*)&s, s.begin(), s.end(), heap, id_map, counter);
+}}
+
+template <typename T>
+inline std::string dsa_dispatch(const std::multiset<T>& s, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_set_impl((const void*)&s, s.begin(), s.end(), heap, id_map, counter);
+}}
+
+template <typename T>
+inline std::string dsa_dispatch(const std::unordered_multiset<T>& s, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    return dsa_set_impl((const void*)&s, s.begin(), s.end(), heap, id_map, counter);
+}}
+
+template <typename T, typename Container>
+inline std::string dsa_dispatch(const std::queue<T, Container>& orig_q, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    auto q = orig_q;
+    std::string id = "c_" + std::to_string(++counter);
+    std::string out = "{{\\"kind\\":\\"array\\",\\"typeName\\":\\"queue\\",\\"items\\":[";
+    int c = 0;
+    while (!q.empty() && c < 100) {{
+        if (c > 0) out += ",";
+        out += dsa_val(q.front(), heap, id_map, counter);
+        q.pop();
+        c++;
     }}
     out += "]}}";
     heap[id] = out;
     return "{{\\"ref\\":\\"" + id + "\\"}}";
 }}
 
-template <typename T>
-inline std::string dsa_val(const std::vector<T>& vec, HeapMap& heap, IdMap& id_map, int& counter) {{
-    std::string id = ptr_id((const void*)&vec);
-    auto it = id_map.find((const void*)&vec);
-    if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
-    id_map[(const void*)&vec] = id;
-    std::string out = "{{\\"kind\\":\\"array\\",\\"items\\":[";
-    std::size_t limit = vec.size() > 200 ? 200 : vec.size();
-    for (std::size_t i = 0; i < limit; ++i) {{
-        if (i > 0) out += ",";
-        out += dsa_val(vec[i], heap, id_map, counter);
+template <typename T, typename Container>
+inline std::string dsa_dispatch(const std::stack<T, Container>& orig_st, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    auto st = orig_st;
+    std::vector<T> tmp;
+    while (!st.empty() && tmp.size() < 100) {{
+        tmp.push_back(st.top());
+        st.pop();
+    }}
+    std::string id = "c_" + std::to_string(++counter);
+    std::string out = "{{\\"kind\\":\\"array\\",\\"typeName\\":\\"stack\\",\\"items\\":[";
+    for (int i = (int)tmp.size() - 1; i >= 0; --i) {{
+        if (i < (int)tmp.size() - 1) out += ",";
+        out += dsa_val(tmp[i], heap, id_map, counter);
     }}
     out += "]}}";
     heap[id] = out;
     return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+template <typename T, typename Container, typename Cmp>
+inline std::string dsa_dispatch(const std::priority_queue<T, Container, Cmp>& orig_pq, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    auto pq = orig_pq;
+    std::string id = "c_" + std::to_string(++counter);
+    std::string out = "{{\\"kind\\":\\"array\\",\\"typeName\\":\\"priority_queue\\",\\"items\\":[";
+    int c = 0;
+    while (!pq.empty() && c < 100) {{
+        if (c > 0) out += ",";
+        out += dsa_val(pq.top(), heap, id_map, counter);
+        pq.pop();
+        c++;
+    }}
+    out += "]}}";
+    heap[id] = out;
+    return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+template <typename A, typename B>
+inline std::string dsa_dispatch(const std::pair<A, B>& pr, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<4>) {{
+    std::string id = "c_" + std::to_string(++counter);
+    std::string out = "{{\\"kind\\":\\"array\\",\\"items\\":[" + dsa_val(pr.first, heap, id_map, counter) + "," + dsa_val(pr.second, heap, id_map, counter) + "]}}";
+    heap[id] = out;
+    return "{{\\"ref\\":\\"" + id + "\\"}}";
+}}
+
+// Tier 3: Generic iterable fallback (forward_list, initializer_list, custom ranges)
+template <typename T>
+inline auto dsa_dispatch(const T& container, HeapMap& heap, IdMap& id_map, int& counter, DsaRank<3>)
+    -> decltype(std::begin(container), std::end(container), std::string()) {{
+    return dsa_seq_impl((const void*)&container, std::begin(container), std::end(container), "", heap, id_map, counter);
+}}
+
+// Tier 2: Generic arithmetic / enum scalars (short, size_t, long double, enums)
+template <typename T>
+inline typename std::enable_if<std::is_arithmetic<T>::value || std::is_enum<T>::value, std::string>::type
+dsa_dispatch(const T& v, HeapMap&, IdMap&, int&, DsaRank<2>) {{
+    if constexpr (std::is_enum<T>::value) {{
+        return std::to_string(static_cast<long long>(v));
+    }} else {{
+        return std::to_string(v);
+    }}
+}}
+
+// Tier 1: Bitset support
+template <std::size_t N>
+inline std::string dsa_dispatch(const std::bitset<N>& bs, HeapMap&, IdMap&, int&, DsaRank<1>) {{
+    return json_escape(bs.to_string());
+}}
+
+// Tier 0: Catch-all fallback so arbitrary types (lambdas, tuples, streams, custom classes) never break compilation
+template <typename T>
+inline std::string dsa_dispatch(const T&, HeapMap&, IdMap&, int&, DsaRank<0>) {{
+    return json_escape("<object>");
 }}
 
 inline std::string dsa_val(const std::vector<bool>& vec, HeapMap& heap, IdMap& id_map, int& counter) {{
@@ -470,47 +650,18 @@ inline std::string dsa_val(const std::vector<bool>& vec, HeapMap& heap, IdMap& i
     return "{{\\"ref\\":\\"" + id + "\\"}}";
 }}
 
-template <typename K, typename V, typename Iter>
-inline std::string dsa_map_impl(const void* ptr, Iter begin_it, Iter end_it, HeapMap& heap, IdMap& id_map, int& counter) {{
-    std::string id = ptr_id(ptr);
-    auto it = id_map.find(ptr);
+template <typename T, std::size_t N>
+inline std::string dsa_val(const T (&arr)[N], HeapMap& heap, IdMap& id_map, int& counter) {{
+    known_array_sizes()[(const void*)arr] = N;
+    std::string id = ptr_id((const void*)arr);
+    auto it = id_map.find((const void*)arr);
     if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
-    id_map[ptr] = id;
-    std::string out = "{{\\"kind\\":\\"map\\",\\"entries\\":[";
-    int c = 0;
-    for (auto cur = begin_it; cur != end_it && c < 100; ++cur, ++c) {{
-        if (c > 0) out += ",";
-        std::string key_str;
-        if constexpr (std::is_same_v<K, std::string>) key_str = json_escape(cur->first);
-        else key_str = json_escape(std::to_string(cur->first));
-        out += "[" + key_str + "," + dsa_val(cur->second, heap, id_map, counter) + "]";
-    }}
-    out += "]}}";
-    heap[id] = out;
-    return "{{\\"ref\\":\\"" + id + "\\"}}";
-}}
-
-template <typename K, typename V>
-inline std::string dsa_val(const std::map<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter) {{
-    return dsa_map_impl<K, V>((const void*)&m, m.begin(), m.end(), heap, id_map, counter);
-}}
-
-template <typename K, typename V>
-inline std::string dsa_val(const std::unordered_map<K, V>& m, HeapMap& heap, IdMap& id_map, int& counter) {{
-    return dsa_map_impl<K, V>((const void*)&m, m.begin(), m.end(), heap, id_map, counter);
-}}
-
-template <typename T, typename Iter>
-inline std::string dsa_set_impl(const void* ptr, Iter begin_it, Iter end_it, HeapMap& heap, IdMap& id_map, int& counter) {{
-    std::string id = ptr_id(ptr);
-    auto it = id_map.find(ptr);
-    if (it != id_map.end()) return "{{\\"ref\\":\\"" + it->second + "\\"}}";
-    id_map[ptr] = id;
-    std::string out = "{{\\"kind\\":\\"set\\",\\"items\\":[";
-    int c = 0;
-    for (auto cur = begin_it; cur != end_it && c < 100; ++cur, ++c) {{
-        if (c > 0) out += ",";
-        out += dsa_val(*cur, heap, id_map, counter);
+    id_map[(const void*)arr] = id;
+    std::string out = "{{\\"kind\\":\\"array\\",\\"items\\":[";
+    std::size_t limit = N > 200 ? 200 : N;
+    for (std::size_t i = 0; i < limit; ++i) {{
+        if (i > 0) out += ",";
+        out += dsa_val(arr[i], heap, id_map, counter);
     }}
     out += "]}}";
     heap[id] = out;
@@ -518,55 +669,8 @@ inline std::string dsa_set_impl(const void* ptr, Iter begin_it, Iter end_it, Hea
 }}
 
 template <typename T>
-inline std::string dsa_val(const std::set<T>& s, HeapMap& heap, IdMap& id_map, int& counter) {{
-    return dsa_set_impl<T>((const void*)&s, s.begin(), s.end(), heap, id_map, counter);
-}}
-
-template <typename T>
-inline std::string dsa_val(const std::unordered_set<T>& s, HeapMap& heap, IdMap& id_map, int& counter) {{
-    return dsa_set_impl<T>((const void*)&s, s.begin(), s.end(), heap, id_map, counter);
-}}
-
-template <typename T>
-inline std::string dsa_val(std::queue<T> q, HeapMap& heap, IdMap& id_map, int& counter) {{
-    std::string id = "c_" + std::to_string(++counter);
-    std::string out = "{{\\"kind\\":\\"array\\",\\"typeName\\":\\"queue\\",\\"items\\":[";
-    int c = 0;
-    while (!q.empty() && c < 100) {{
-        if (c > 0) out += ",";
-        out += dsa_val(q.front(), heap, id_map, counter);
-        q.pop();
-        c++;
-    }}
-    out += "]}}";
-    heap[id] = out;
-    return "{{\\"ref\\":\\"" + id + "\\"}}";
-}}
-
-template <typename T>
-inline std::string dsa_val(std::stack<T> st, HeapMap& heap, IdMap& id_map, int& counter) {{
-    std::vector<T> tmp;
-    while (!st.empty() && tmp.size() < 100) {{
-        tmp.push_back(st.top());
-        st.pop();
-    }}
-    std::string id = "c_" + std::to_string(++counter);
-    std::string out = "{{\\"kind\\":\\"array\\",\\"typeName\\":\\"stack\\",\\"items\\":[";
-    for (int i = (int)tmp.size() - 1; i >= 0; --i) {{
-        if (i < (int)tmp.size() - 1) out += ",";
-        out += dsa_val(tmp[i], heap, id_map, counter);
-    }}
-    out += "]}}";
-    heap[id] = out;
-    return "{{\\"ref\\":\\"" + id + "\\"}}";
-}}
-
-template <typename A, typename B>
-inline std::string dsa_val(const std::pair<A, B>& pr, HeapMap& heap, IdMap& id_map, int& counter) {{
-    std::string id = "c_" + std::to_string(++counter);
-    std::string out = "{{\\"kind\\":\\"array\\",\\"items\\":[" + dsa_val(pr.first, heap, id_map, counter) + "," + dsa_val(pr.second, heap, id_map, counter) + "]}}";
-    heap[id] = out;
-    return "{{\\"ref\\":\\"" + id + "\\"}}";
+inline std::string dsa_val(const T& v, HeapMap& heap, IdMap& id_map, int& counter) {{
+    return dsa_dispatch(v, heap, id_map, counter, DsaRank<5>{{}});
 }}
 
 template <typename T>
@@ -903,7 +1007,12 @@ struct ListNode {
     prelude = f"""
 #ifndef __DSA_STDLIB_PCH
 #include <iostream>
+#include <sstream>
+#include <array>
 #include <vector>
+#include <deque>
+#include <list>
+#include <forward_list>
 #include <string>
 #include <algorithm>
 #include <unordered_map>
@@ -912,6 +1021,10 @@ struct ListNode {
 #include <set>
 #include <queue>
 #include <stack>
+#include <bitset>
+#include <tuple>
+#include <functional>
+#include <iterator>
 #include <cmath>
 #include <climits>
 #include <numeric>
@@ -1074,6 +1187,30 @@ def build_leetcode_arg_cpp(idx: int, pname: str, ptype: str, stdin_lines: list):
     ListNode* {var} = listHead;
 """
         return code, var, "listHead"
+
+    if "vector<vector<char>>" in t:
+        mat = [["1", "1", "0"], ["1", "0", "0"], ["0", "0", "1"]]
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    mat = parsed
+            except Exception:
+                pass
+        rows = ", ".join("{" + ", ".join(repr(str(x)[0] if str(x) else "0") for x in row) + "}" for row in mat)
+        return f"    std::vector<std::vector<char>> {var} = {{{rows}}};\n", var, var
+
+    if "vector<char>" in t:
+        arr = ["h", "e", "l", "l", "o"]
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    arr = [str(x)[0] if str(x) else "a" for x in parsed]
+            except Exception:
+                pass
+        items = ", ".join(f"'{c}'" for c in arr)
+        return f"    std::vector<char> {var} = {{{items}}};\n", var, var
 
     if "vector<vector<int>>" in t:
         mat = [[0, 1], [0, 2], [1, 3], [2, 3]]

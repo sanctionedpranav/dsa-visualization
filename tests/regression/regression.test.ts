@@ -437,4 +437,52 @@ public:
     expect(scenes.some((s) => s.trees.length > 0)).toBe(true);
     expect(scenes.some((s) => s.queues.some((q) => q.name === 'q'))).toBe(true);
   }, 30000);
+
+  it('REG-17: C++ LeetCode dailyTemperatures with deque<int> stack compiles generically, outputs [1, 1, 4, 2, 1, 1, 0, 0], and supports exotic containers', async () => {
+    const code = `class Solution {
+public:
+    vector<int> dailyTemperatures(vector<int>& temperatures) {
+        int tempSize = temperatures.size();
+        vector<int> result(tempSize, 0);
+        deque<int> stack;
+
+        for(int day = 0; day < tempSize; day++){
+            while(!stack.empty() &&
+            temperatures[day] > temperatures[stack.front()]){
+                int currentDay = day;
+                int prevDay = stack.front();
+                int diff = currentDay - prevDay;
+                result[prevDay] = diff;
+                stack.pop_front();
+            }
+            stack.push_front(day);
+        }
+        return result;
+    }
+};`;
+    const res = await runCCppTrace('cpp', code, '[73,74,75,71,69,72,76,73]');
+    expect(res.status).toBe('ok');
+    expect(res.frames[res.frames.length - 1].stdout).toContain('Output: [1, 1, 4, 2, 1, 1, 0, 0]');
+    const scenes = detectSceneForFrames(res.frames, [], code);
+    expect(scenes.some((s) => s.stacks.some((st) => st.name === 'stack' && st.op === 'push'))).toBe(true);
+    expect(scenes.some((s) => s.arrays.some((a) => a.name === 'result'))).toBe(true);
+
+    // Verify generic fallback across priority_queue, list, array, forward_list, bitset, and lambdas
+    const genericCode = `#include <iostream>
+using namespace std;
+int main() {
+    priority_queue<int> pq;
+    pq.push(3); pq.push(1); pq.push(5);
+    list<int> lst = {10, 20};
+    array<int, 3> fixedArr = {1, 2, 3};
+    forward_list<int> fl = {7, 8};
+    bitset<4> bits("1010");
+    auto add = [](int a, int b) { return a + b; };
+    cout << "sum=" << add(pq.top(), fixedArr[0]) << endl;
+    return 0;
+}`;
+    const genRes = await runCCppTrace('cpp', genericCode, '');
+    expect(genRes.status).toBe('ok');
+    expect(genRes.frames[genRes.frames.length - 1].stdout).toContain('sum=6');
+  }, 30000);
 });
