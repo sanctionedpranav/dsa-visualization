@@ -1,0 +1,15 @@
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang \
+    python3 \
+    openjdk-21-jdk-headless \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -u 10001 sandbox
+WORKDIR /sandbox
+COPY server/runners /sandbox/runners
+RUN mkdir -p /sandbox/.cache/java && javac -d /sandbox/.cache/java /sandbox/runners/JavaInstrumenter.java /sandbox/runners/__DsaRt.java
+
+USER sandbox
+

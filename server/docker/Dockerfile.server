@@ -1,0 +1,27 @@
+FROM node:22-bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang \
+    python3 \
+    openjdk-21-jdk-headless \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm install --no-save tsx
+
+COPY server ./server
+COPY shared ./shared
+
+RUN mkdir -p /app/server/.cache/java \
+  && javac -d /app/server/.cache/java /app/server/runners/JavaInstrumenter.java /app/server/runners/__DsaRt.java
+
+ENV HOST=0.0.0.0
+ENV PORT=3001
+ENV CORS_ORIGIN=*
+
+EXPOSE 3001
+
+CMD ["npx", "tsx", "server/index.ts"]
+

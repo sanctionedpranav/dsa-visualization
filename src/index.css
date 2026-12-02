@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --surface-bg-light: #f8fafc;
+  --surface-bg-dark: #0b0f19;
+  --surface-panel-light: #ffffff;
+  --surface-panel-dark: #111827;
+  --surface-muted-light: #f1f5f9;
+  --surface-muted-dark: #1e293b;
+  --border-light: #e2e8f0;
+  --border-dark: #263248;
+  --text-primary-light: #0f172a;
+  --text-primary-dark: #f1f5f9;
+  --text-secondary-light: #475569;
+  --text-secondary-dark: #94a3b8;
+  --accent-light: #4f46e5;
+  --accent-dark: #818cf8;
+
+  --surface-bg: var(--surface-bg-light);
+  --surface-panel: var(--surface-panel-light);
+  --surface-muted: var(--surface-muted-light);
+  --border-subtle: var(--border-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --brand-accent: var(--accent-light);
+
+  @media (prefers-color-scheme: dark) {
+    --surface-bg: var(--surface-bg-dark);
+    --surface-panel: var(--surface-panel-dark);
+    --surface-muted: var(--surface-muted-dark);
+    --border-subtle: var(--border-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --brand-accent: var(--accent-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --surface-bg: light-dark(var(--surface-bg-light), var(--surface-bg-dark));
+    --surface-panel: light-dark(var(--surface-panel-light), var(--surface-panel-dark));
+    --surface-muted: light-dark(var(--surface-muted-light), var(--surface-muted-dark));
+    --border-subtle: light-dark(var(--border-light), var(--border-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+    --brand-accent: light-dark(var(--accent-light), var(--accent-dark));
+  }
+
+  accent-color: var(--brand-accent);
+  scrollbar-color: light-dark(#94a3b8, #475569) light-dark(#f1f5f9, #0f172a);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--surface-bg);
+  color: var(--text-primary);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:where(a:any-link, button, select, input, textarea):focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+
+.monaco-active-line-highlight {
+  background-color: rgba(99, 102, 241, 0.24) !important;
+  border-left: 3px solid #6366f1;
+}
+
+.monaco-active-glyph {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+.monaco-active-glyph::before {
+  content: "▶";
+  color: #6366f1;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
