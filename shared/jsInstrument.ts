@@ -1,6 +1,7 @@
 import * as acorn from 'acorn';
 import { generate } from 'astring';
 import type { HeapEntry, StackFrame, TraceFrame, TraceResult, TraceValue } from './contracts';
+import { normalizeTestCaseLines } from './stdinNormalize';
 
 const DEFAULT_MAX_STEPS = 1200;
 
@@ -429,17 +430,22 @@ function buildJsTree(vals: Array<number | null>): DefaultTreeNode | null {
   return root;
 }
 
-function buildJsList(vals: number[]): DefaultListNode | null {
+function buildJsList(vals: number[], cyclePos = -1): DefaultListNode | null {
   let head: DefaultListNode | null = null;
   let tail: DefaultListNode | null = null;
+  const nodes: DefaultListNode[] = [];
   for (const v of vals) {
     const node = new DefaultListNode(v);
+    nodes.push(node);
     if (!head) {
       head = tail = node;
     } else {
       tail!.next = node;
       tail = node;
     }
+  }
+  if (tail && cyclePos >= 0 && cyclePos < nodes.length) {
+    tail.next = nodes[cyclePos];
   }
   return head;
 }
@@ -708,7 +714,9 @@ export function executeInstrumentedJS(
 
   const lcHelperCode = lcTarget
     ? `\n;(() => {
-        const __lines = ${JSON.stringify(stdinLines.map((s) => s.trim()).filter(Boolean))};
+        const __lines = ${JSON.stringify(normalizeTestCaseLines(stdin))};
+        const __pLen = ${lcTarget.params.length};
+        const __extraPos = __lines.length > __pLen && /^-?\\d+$/.test(__lines[__pLen]) ? Number(__lines[__pLen]) : -1;
         const __args = ${JSON.stringify(lcTarget.params)}.map((pname, idx) => {
           const raw = __lines[idx];
           const low = pname.toLowerCase();
@@ -718,7 +726,7 @@ export function executeInstrumentedJS(
           }
           if (low === 'head' || low === 'l1' || low === 'l2') {
             const vals = raw ? JSON.parse(raw) : [10, 20, 30, 40, 50];
-            return __buildList(vals);
+            return __buildList(vals, idx === 0 ? __extraPos : -1);
           }
           if (low === 's' || low === 'word' || low === 'str') {
             return raw ? (raw.startsWith('"') ? JSON.parse(raw) : raw) : 'abcabcbb';

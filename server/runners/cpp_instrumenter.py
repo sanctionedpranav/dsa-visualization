@@ -1138,11 +1138,63 @@ def find_solution_method(ast_root, src_path: str):
     return None
 
 
+def _split_top_level_assigns(line: str) -> list:
+    parts = []
+    bracket = brace = paren = 0
+    quote = None
+    start = 0
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote and (i == 0 or line[i - 1] != "\\"):
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            continue
+        if ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}" and brace > 0:
+            brace -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "," and bracket == 0 and brace == 0 and paren == 0:
+            rest = line[i + 1:].strip()
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", rest):
+                piece = line[start:i].strip()
+                if piece:
+                    parts.append(piece)
+                start = i + 1
+    tail = line[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def parse_stdin_lines(stdin_text: str):
-    return [ln.strip() for ln in stdin_text.splitlines() if ln.strip()]
+    out = []
+    for raw_ln in (stdin_text or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        ln = re.sub(r"^Input\s*:\s*", "", ln, flags=re.I).strip()
+        if not ln:
+            continue
+        chunks = _split_top_level_assigns(ln) if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", ln) else [ln]
+        for ch in chunks:
+            m = re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.+)$", ch)
+            cleaned = (m.group(1) if m else ch).strip()
+            if cleaned:
+                out.append(cleaned)
+    return out
 
 
-def build_leetcode_arg_cpp(idx: int, pname: str, ptype: str, stdin_lines: list):
+def build_leetcode_arg_cpp(idx: int, pname: str, ptype: str, stdin_lines: list, cycle_pos: int = -1):
     raw = stdin_lines[idx] if idx < len(stdin_lines) else None
     t = ptype.replace("const ", "").replace("&", "").strip()
     var = f"__arg_{idx}"
@@ -1199,16 +1251,24 @@ def build_leetcode_arg_cpp(idx: int, pname: str, ptype: str, stdin_lines: list):
         if vals is None:
             vals = [10, 20, 30, 40, 50]
         arr_items = ", ".join(str(int(v)) for v in vals)
+        cycle_link = ""
+        if idx == 0 and cycle_pos >= 0:
+            cycle_link = (
+                f"    if (__ltail_{idx} && {cycle_pos} < (int)__lnodes_{idx}.size()) "
+                f"__ltail_{idx}->next = __lnodes_{idx}[{cycle_pos}];\n"
+            )
         code = f"""
     std::vector<int> __lvals_{idx} = {{{arr_items}}};
     ListNode* listHead = nullptr;
     ListNode* __ltail_{idx} = nullptr;
+    std::vector<ListNode*> __lnodes_{idx};
     for (int __lv : __lvals_{idx}) {{
         ListNode* __ln = new ListNode(__lv);
+        __lnodes_{idx}.push_back(__ln);
         if (!listHead) {{ listHead = __ln; __ltail_{idx} = __ln; }}
         else {{ __ltail_{idx}->next = __ln; __ltail_{idx} = __ln; }}
     }}
-    ListNode* {var} = listHead;
+{cycle_link}    ListNode* {var} = listHead;
 """
         return code, var, "listHead"
 
@@ -1298,12 +1358,15 @@ def build_leetcode_arg_cpp(idx: int, pname: str, ptype: str, stdin_lines: list):
 def build_leetcode_main(method_info, stdin_text: str) -> str:
     mname, params, ret_type = method_info
     stdin_lines = parse_stdin_lines(stdin_text)
+    cycle_pos = -1
+    if len(stdin_lines) > len(params) and re.match(r"^-?\d+$", stdin_lines[len(params)]):
+        cycle_pos = int(stdin_lines[len(params)])
 
     setup_parts = []
     call_args = []
     watch_vars = []
     for i, (pname, ptype) in enumerate(params):
-        setup, arg_var, watch = build_leetcode_arg_cpp(i, pname, ptype, stdin_lines)
+        setup, arg_var, watch = build_leetcode_arg_cpp(i, pname, ptype, stdin_lines, cycle_pos if i == 0 else -1)
         setup_parts.append(setup)
         call_args.append(arg_var)
         watch_vars.append((watch, arg_var))

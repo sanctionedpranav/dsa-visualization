@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import type { TraceFrame, TraceResult } from '../../shared/contracts';
+import { normalizeTestCaseLines } from '../../shared/stdinNormalize';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -115,10 +116,7 @@ function detectJavaEntryMethodName(cleanCode: string): string {
 }
 
 function buildJavaLeetCodeMain(solutionClass: string, stdinText: string, preferredMethod = ''): string {
-  const javaStringItems = stdinText
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const javaStringItems = normalizeTestCaseLines(stdinText)
     .map((s) => JSON.stringify(s))
     .join(', ');
   return `
@@ -181,16 +179,22 @@ public class __DsaLeetCodeMain {
         return root;
     }
 
-    private static Object buildList(String raw) throws Exception {
+    private static Object buildList(String raw, int cyclePos) throws Exception {
         List<String> parts = raw == null ? List.of("10","20","30","40","50") : splitTopLevel(raw);
         Class<?> cls = Class.forName("ListNode");
         Constructor<?> ctor = cls.getConstructor(int.class);
         Field nextF = cls.getField("next");
         Object head = null, tail = null;
+        List<Object> listNodes = new ArrayList<>();
         for (String p : parts) {
+            if (p.isEmpty()) continue;
             Object node = ctor.newInstance(Integer.parseInt(p));
+            listNodes.add(node);
             if (head == null) { head = node; tail = node; }
             else { nextF.set(tail, node); tail = node; }
+        }
+        if (tail != null && cyclePos >= 0 && cyclePos < listNodes.size()) {
+            nextF.set(tail, listNodes.get(cyclePos));
         }
         return head;
     }
@@ -275,6 +279,10 @@ public class __DsaLeetCodeMain {
         Parameter[] params = target.getParameters();
         Object[] callArgs = new Object[params.length];
         List<Object> watchKv = new ArrayList<>();
+        int extraCyclePos = -1;
+        if (stdinLines.length > params.length) {
+            try { extraCyclePos = Integer.parseInt(stdinLines[params.length].trim()); } catch (Exception ignored) {}
+        }
 
         for (int i = 0; i < params.length; i++) {
             String raw = i < stdinLines.length ? stdinLines[i] : null;
@@ -285,7 +293,7 @@ public class __DsaLeetCodeMain {
                 callArgs[i] = t;
                 watchKv.add("tree"); watchKv.add(t);
             } else if (tn.equals("ListNode")) {
-                Object l = buildList(raw);
+                Object l = buildList(raw, i == 0 ? extraCyclePos : -1);
                 callArgs[i] = l;
                 watchKv.add("listHead"); watchKv.add(l);
             } else if (pt == char[].class) {

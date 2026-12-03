@@ -285,7 +285,10 @@ function extractNodeValue(fields: Record<string, TraceValue>): string {
     }
   }
   for (const [k, v] of Object.entries(fields)) {
-    if (!['next', 'prev', 'nextNode', 'left', 'right', 'children'].includes(k) && isPrimitive(v)) {
+    if (
+      !['next', 'prev', 'nextNode', 'prevNode', 'previous', 'back', 'nxt', 'left', 'right', 'children'].includes(k) &&
+      isPrimitive(v)
+    ) {
       return String(v);
     }
   }
@@ -775,7 +778,27 @@ function isLinkedListNode(entry: HeapEntry | undefined): entry is ObjectHeapEntr
   if (!obj) return false;
   const f = obj.fields;
   if ('left' in f || 'right' in f || 'children' in f) return false;
-  return 'next' in f || 'nextNode' in f;
+  return (
+    'next' in f ||
+    'nextNode' in f ||
+    'nxt' in f ||
+    'prev' in f ||
+    'prevNode' in f ||
+    'previous' in f ||
+    'back' in f
+  );
+}
+
+function getListNextRef(fields: Record<string, TraceValue>): TraceValue | undefined {
+  return fields.next ?? fields.nextNode ?? fields.nxt;
+}
+
+function getListPrevRef(fields: Record<string, TraceValue>): TraceValue | undefined {
+  return fields.prev ?? fields.prevNode ?? fields.previous ?? fields.back;
+}
+
+function hasPrevLinkField(fields: Record<string, TraceValue>): boolean {
+  return 'prev' in fields || 'prevNode' in fields || 'previous' in fields || 'back' in fields;
 }
 
 interface CallNode {
@@ -1497,6 +1520,122 @@ function evaluateBranchCondition(
   return { expression: expr, evaluated: atomic.evaluated, result: atomic.result };
 }
 
+class ListCycleTracker {
+  private states = new Map<
+    string,
+    {
+      firstSeenHasCycle: boolean;
+      revealed: boolean;
+      hadSeparatePointers: boolean;
+      movedPtrs: Set<string>;
+      prevPtrIndexByName: Map<string, number>;
+    }
+  >();
+
+  constructor(private readonly totalFrames: number) {}
+
+  resolve(
+    varName: string,
+    nodes: LinkedListNodeModel[],
+    rawHasCycle: boolean,
+    rawSourceLine?: string
+  ): boolean {
+    if (!rawHasCycle) {
+      const key = /^(?:head|listHead|l\d*|dummy)$/i.test(varName) ? '__primary_list__' : varName;
+      const existing = this.states.get(key);
+      if (existing) {
+        existing.firstSeenHasCycle = false;
+      } else {
+        this.states.set(key, {
+          firstSeenHasCycle: false,
+          revealed: false,
+          hadSeparatePointers: false,
+          movedPtrs: new Set<string>(),
+          prevPtrIndexByName: new Map<string, number>(),
+        });
+      }
+      return false;
+    }
+
+    if (this.totalFrames <= 1) return true;
+
+    const key = /^(?:head|listHead|l\d*|dummy)$/i.test(varName) ? '__primary_list__' : varName;
+    let st = this.states.get(key);
+    if (!st) {
+      st = {
+        firstSeenHasCycle: true,
+        revealed: false,
+        hadSeparatePointers: false,
+        movedPtrs: new Set<string>(),
+        prevPtrIndexByName: new Map<string, number>(),
+      };
+      this.states.set(key, st);
+    }
+
+    if (st.revealed) return true;
+
+    // Newly wired cycle created during execution (was linear before -> cyclic now)
+    if (!st.firstSeenHasCycle) {
+      st.revealed = true;
+      return true;
+    }
+
+    const curPtrIndices = new Map<string, number>();
+    const movingPtrsByNode: number[] = nodes.map(() => 0);
+    nodes.forEach((n, idx) => {
+      for (const p of n.pointers) {
+        if (/^__arg_\d+$/.test(p) || p === 'listHead' || p === 'result') continue;
+        curPtrIndices.set(p, idx);
+        const prevIdx = st!.prevPtrIndexByName.get(p);
+        if (idx > 0) {
+          st!.movedPtrs.add(p);
+          st!.hadSeparatePointers = true;
+        } else if (prevIdx !== undefined && prevIdx !== idx) {
+          st!.movedPtrs.add(p);
+        }
+        // Jumping backward from a later node to an earlier node crosses the back-edge
+        if (prevIdx !== undefined && prevIdx > idx && prevIdx >= nodes.length - 2) {
+          st!.revealed = true;
+        }
+        if (st!.movedPtrs.has(p) || !/^(?:head|listHead|l\d*|dummy|tail)$/i.test(p)) {
+          movingPtrsByNode[idx] += 1;
+        }
+      }
+    });
+
+    // Meeting point (e.g. slow === fast) after pointers separated
+    if (st.hadSeparatePointers && movingPtrsByNode.some((count) => count >= 2)) {
+      st.revealed = true;
+    }
+
+    // Explicit return true on cycle detection check
+    if (rawSourceLine && /^\s*return\s+(?:true|True)\b/.test(rawSourceLine) && st.hadSeparatePointers) {
+      st.revealed = true;
+    }
+
+    st.prevPtrIndexByName = curPtrIndices;
+    return st.revealed;
+  }
+}
+
+function hasVisualStructures(scene: DetectedScene): boolean {
+  return (
+    scene.arrays.length > 0 ||
+    scene.strings.length > 0 ||
+    scene.stacks.length > 0 ||
+    scene.queues.length > 0 ||
+    scene.linkedLists.length > 0 ||
+    scene.trees.length > 0 ||
+    (scene.maps?.length ?? 0) > 0 ||
+    (scene.sets?.length ?? 0) > 0 ||
+    (scene.grids?.length ?? 0) > 0 ||
+    (scene.heaps?.length ?? 0) > 0 ||
+    (scene.graphs?.length ?? 0) > 0 ||
+    scene.math !== null ||
+    scene.recursion !== null
+  );
+}
+
 export function detectSceneForFrames(
   frames: TraceFrame[],
   hints: VizHint[] = [],
@@ -1512,26 +1651,54 @@ export function detectSceneForFrames(
   const stringRangeLoops = code ? extractStringRangeLoops(code) : new Map<string, string>();
   const stringCursors = new StringCursorTracker();
   const treeVisits = new TreeVisitTracker();
+  const listCycles = new ListCycleTracker(frames.length);
   const scenes: DetectedScene[] = [];
+  let lastVisualScene: DetectedScene | null = null;
+
   for (let i = 0; i < frames.length; i++) {
-    scenes.push(
-      detectScene(
-        frames[i],
-        i > 0 ? frames[i - 1] : null,
-        hints,
-        tracker,
-        codeLines,
-        indexedVarsByArray,
-        recTracker,
-        code,
-        mathHistory,
-        questionType,
-        stringStackVars,
-        stringRangeLoops,
-        stringCursors,
-        treeVisits
-      )
+    let cur = detectScene(
+      frames[i],
+      i > 0 ? frames[i - 1] : null,
+      hints,
+      tracker,
+      codeLines,
+      indexedVarsByArray,
+      recTracker,
+      code,
+      mathHistory,
+      questionType,
+      stringStackVars,
+      stringRangeLoops,
+      stringCursors,
+      treeVisits,
+      listCycles
     );
+
+    if (hasVisualStructures(cur)) {
+      lastVisualScene = cur;
+    } else if (lastVisualScene !== null) {
+      const onlyWrapperStack =
+        frames[i].stack.length === 0 ||
+        frames[i].stack.every((sf) => sf.fn === '<module>' || sf.fn === '<leetcode_driver>');
+      if (onlyWrapperStack || i === frames.length - 1) {
+        const heldRecursion = lastVisualScene.recursion?.callTree
+          ? { ...lastVisualScene.recursion, frames: [], op: null }
+          : null;
+        cur = {
+          ...lastVisualScene,
+          recursion: heldRecursion,
+          stepDescription: cur.stepDescription,
+          sourceLine: cur.sourceLine,
+          conditionCallout: cur.conditionCallout,
+          actionSummary:
+            cur.actionSummary.length > 0
+              ? cur.actionSummary
+              : ['Execution finished · holding final visual state'],
+        };
+      }
+    }
+
+    scenes.push(cur);
   }
   return scenes;
 }
@@ -1550,7 +1717,8 @@ export function detectScene(
   stringStackVars: Set<string> = new Set(),
   stringRangeLoops: Map<string, string> = new Map(),
   stringCursors?: StringCursorTracker,
-  treeVisits?: TreeVisitTracker
+  treeVisits?: TreeVisitTracker,
+  listCycles?: ListCycleTracker
 ): DetectedScene {
   if (!frame) {
     return {
@@ -1802,7 +1970,7 @@ export function detectScene(
       seen.add(cur);
       const entry: HeapEntry | undefined = heap[cur];
       if (!isLinkedListNode(entry)) break;
-      const nextVal: TraceValue | undefined = entry.fields.next ?? entry.fields.nextNode;
+      const nextVal: TraceValue | undefined = getListNextRef(entry.fields);
       cur = isTraceRef(nextVal) ? nextVal.ref : null;
     }
     listReach.set(nodeId, seen);
@@ -1811,9 +1979,10 @@ export function detectScene(
   const renderedListNodes = new Set<string>();
   const orderedCandidates = [...listCandidates].sort((a, b) => {
     const score = (n: string) => {
-      if (/^__arg_\d+$/.test(n)) return 3;
+      if (/^__arg_\d+$/.test(n)) return 4;
       if (/^(result|newHead|ans|merged|res)$/i.test(n)) return 0;
-      if (/^(head|root|list|l\d*|dummy|prev)$/i.test(n)) return 1;
+      if (/^(head|front|first|list|l\d*|dummy)$/i.test(n)) return 1;
+      if (/^(tail|rear|last|prev|curr|cur)$/i.test(n)) return 3;
       return 2;
     };
     const scoreDiff = score(a.varName) - score(b.varName);
@@ -1832,10 +2001,28 @@ export function detectScene(
     }
     if (subsumed) continue;
 
+    // If starting from a tail-like node that only links backward via `prev`, walk back to the true head
+    let startId = nodeId;
+    const seenBack = new Set<string>([startId]);
+    while (seenBack.size < 50) {
+      const e = heap[startId];
+      if (!isLinkedListNode(e)) break;
+      const pv = getListPrevRef(e.fields);
+      const prevRefId = isTraceRef(pv) ? pv.ref : null;
+      if (!prevRefId || seenBack.has(prevRefId) || !isLinkedListNode(heap[prevRefId])) break;
+      const prevEntry = heap[prevRefId] as ObjectHeapEntry;
+      const backNext = getListNextRef(prevEntry.fields);
+      if (!isTraceRef(backNext) || backNext.ref !== startId) break;
+      seenBack.add(prevRefId);
+      startId = prevRefId;
+    }
+    if (renderedListNodes.has(startId)) continue;
+
     const nodes: LinkedListNodeModel[] = [];
     const seen = new Set<string>();
-    let cur: string | null = nodeId;
+    let cur: string | null = startId;
     let hasCycle = false;
+    let hasPrevField = false;
 
     while (cur && nodes.length < 50) {
       if (seen.has(cur)) {
@@ -1848,10 +2035,13 @@ export function detectScene(
       renderedListNodes.add(cur);
       claimedHeapIds.add(cur);
 
-      const nextVal: TraceValue | undefined = entry.fields.next ?? entry.fields.nextNode;
-      const prevVal: TraceValue | undefined = entry.fields.prev;
+      const nextVal: TraceValue | undefined = getListNextRef(entry.fields);
+      const prevVal: TraceValue | undefined = getListPrevRef(entry.fields);
       const nextId: string | null = isTraceRef(nextVal) ? nextVal.ref : null;
       const prevId = isTraceRef(prevVal) ? prevVal.ref : null;
+      if (hasPrevLinkField(entry.fields) || prevId !== null) {
+        hasPrevField = true;
+      }
       const ptrs = listNodePtrs.get(cur) || [];
 
       nodes.push({
@@ -1866,11 +2056,15 @@ export function detectScene(
     }
 
     if (nodes.length > 0) {
+      const effectiveHasCycle = listCycles
+        ? listCycles.resolve(varName, nodes, hasCycle, rawSourceLine)
+        : hasCycle;
       linkedLists.push({
-        id: `list_${nodeId}`,
+        id: `list_${startId}`,
         name: varName,
         nodes,
-        hasCycle,
+        hasCycle: effectiveHasCycle,
+        variant: hasPrevField ? 'doubly' : 'singly',
       });
     }
   }

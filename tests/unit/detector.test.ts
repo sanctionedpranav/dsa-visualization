@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { ArrayItemTracker, detectScene, detectSceneForFrames, parseVizHints } from '../../client/engine/detector';
 import { detectLikelyLanguage, parseLeetCodeParams } from '../../client/engine/leetcodeParams';
+import { normalizeTestCaseLines } from '../../shared/stdinNormalize';
 import type { TraceFrame } from '../../client/types/trace';
 
 describe('Unit: Scene Detector, Hint Parser, and Trackers', () => {
@@ -427,6 +428,112 @@ describe('Unit: Scene Detector, Hint Parser, and Trackers', () => {
     expect(detectLikelyLanguage(javaPartition)).toBe('java');
     expect(detectLikelyLanguage('#include <vector>\nListNode* f(ListNode* h) { return nullptr; }')).toBe('cpp');
     expect(detectLikelyLanguage('class Solution:\n    def reverseList(self, head):\n        return None')).toBe('python');
+  });
+
+  it('retains last active visual structures on final wrapper return step instead of blanking the canvas', () => {
+    const frames: TraceFrame[] = [
+      {
+        step: 1,
+        line: 3,
+        stdout: '',
+        stack: [{ fn: 'solve', locals: { nums: { ref: 'a0' }, i: 2 } }],
+        heap: { a0: { kind: 'array', items: [10, 20, 30, 40] } },
+      },
+      {
+        step: 2,
+        line: 8,
+        stdout: '40\n',
+        stack: [{ fn: '<module>', locals: {} }],
+        heap: {},
+      },
+    ];
+    const scenes = detectSceneForFrames(frames, [], 'function solve(nums) {}\nsolve([10, 20, 30, 40]);');
+    expect(scenes[1].arrays).toHaveLength(1);
+    expect(scenes[1].arrays[0].values).toEqual([10, 20, 30, 40]);
+  });
+
+  it('distinguishes Singly vs Doubly Linked Lists and rewinds from tail-only pointers', () => {
+    const singlyFrame: TraceFrame = {
+      step: 1,
+      line: 1,
+      stdout: '',
+      stack: [{ fn: 'main', locals: { head: { ref: 's1' } } }],
+      heap: {
+        s1: { kind: 'object', typeName: 'ListNode', fields: { val: 1, next: { ref: 's2' } } },
+        s2: { kind: 'object', typeName: 'ListNode', fields: { val: 2, next: null } },
+      },
+    };
+    const singlyScene = detectScene(singlyFrame, null);
+    expect(singlyScene.linkedLists[0].variant).toBe('singly');
+
+    const doublyTailOnlyFrame: TraceFrame = {
+      step: 2,
+      line: 2,
+      stdout: '',
+      stack: [{ fn: 'main', locals: { tail: { ref: 'd3' } } }],
+      heap: {
+        d1: { kind: 'object', typeName: 'DNode', fields: { val: 10, prev: null, next: { ref: 'd2' } } },
+        d2: { kind: 'object', typeName: 'DNode', fields: { val: 20, prev: { ref: 'd1' }, next: { ref: 'd3' } } },
+        d3: { kind: 'object', typeName: 'DNode', fields: { val: 30, prev: { ref: 'd2' }, next: null } },
+      },
+    };
+    const doublyScene = detectScene(doublyTailOnlyFrame, null);
+    expect(doublyScene.linkedLists[0].variant).toBe('doubly');
+    expect(doublyScene.linkedLists[0].nodes.map((n) => n.value)).toEqual(['10', '20', '30']);
+    expect(doublyScene.linkedLists[0].nodes.map((n) => n.prevId)).toEqual([null, 'd1', 'd2']);
+  });
+
+  it('normalizes both raw multi-line test cases and copy-pasted LeetCode Input lines', () => {
+    expect(normalizeTestCaseLines('[3,2,0,-4]\n1')).toEqual(['[3,2,0,-4]', '1']);
+    expect(normalizeTestCaseLines('Input: head = [3,2,0,-4], pos = 1')).toEqual(['[3,2,0,-4]', '1']);
+    expect(normalizeTestCaseLines('nums = [2,7,11,15], target = 9')).toEqual(['[2,7,11,15]', '9']);
+  });
+
+  it('defers cycle highlight on pre-wired inputs until detected, while showing newly created cycles immediately', () => {
+    const cycHeap = {
+      n0: { kind: 'object' as const, typeName: 'ListNode', fields: { val: 3, next: { ref: 'n1' } } },
+      n1: { kind: 'object' as const, typeName: 'ListNode', fields: { val: 2, next: { ref: 'n2' } } },
+      n2: { kind: 'object' as const, typeName: 'ListNode', fields: { val: 0, next: { ref: 'n3' } } },
+      n3: { kind: 'object' as const, typeName: 'ListNode', fields: { val: -4, next: { ref: 'n1' } } },
+    };
+    const preWiredFrames: TraceFrame[] = [
+      { step: 0, line: 1, stdout: '', stack: [{ fn: '<leetcode_driver>', locals: { listHead: { ref: 'n0' } } }], heap: cycHeap },
+      { step: 1, line: 2, stdout: '', stack: [{ fn: 'hasCycle', locals: { head: { ref: 'n0' }, slow: { ref: 'n0' }, fast: { ref: 'n0' } } }], heap: cycHeap },
+      { step: 2, line: 4, stdout: '', stack: [{ fn: 'hasCycle', locals: { head: { ref: 'n0' }, slow: { ref: 'n1' }, fast: { ref: 'n2' } } }], heap: cycHeap },
+      { step: 3, line: 5, stdout: '', stack: [{ fn: 'hasCycle', locals: { head: { ref: 'n0' }, slow: { ref: 'n2' }, fast: { ref: 'n1' } } }], heap: cycHeap },
+    ];
+    const preScenes = detectSceneForFrames(preWiredFrames);
+    expect(preScenes[0].linkedLists[0].hasCycle).toBe(false);
+    expect(preScenes[1].linkedLists[0].hasCycle).toBe(false);
+    expect(preScenes[2].linkedLists[0].hasCycle).toBe(false);
+    expect(preScenes[3].linkedLists[0].hasCycle).toBe(true);
+
+    // Explicitly created cycle in code -> false before wiring, true when wired
+    const wireFrames: TraceFrame[] = [
+      {
+        step: 0,
+        line: 1,
+        stdout: '',
+        stack: [{ fn: 'main', locals: { head: { ref: 'a0' } } }],
+        heap: {
+          a0: { kind: 'object', typeName: 'ListNode', fields: { val: 1, next: { ref: 'a1' } } },
+          a1: { kind: 'object', typeName: 'ListNode', fields: { val: 2, next: null } },
+        },
+      },
+      {
+        step: 1,
+        line: 2,
+        stdout: '',
+        stack: [{ fn: 'main', locals: { head: { ref: 'a0' } } }],
+        heap: {
+          a0: { kind: 'object', typeName: 'ListNode', fields: { val: 1, next: { ref: 'a1' } } },
+          a1: { kind: 'object', typeName: 'ListNode', fields: { val: 2, next: { ref: 'a0' } } },
+        },
+      },
+    ];
+    const wireScenes = detectSceneForFrames(wireFrames);
+    expect(wireScenes[0].linkedLists[0].hasCycle).toBe(false);
+    expect(wireScenes[1].linkedLists[0].hasCycle).toBe(true);
   });
 });
 

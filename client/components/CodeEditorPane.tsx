@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import { AlertTriangle, ChevronDown, ChevronUp, Play } from 'lucide-react';
 import { detectLikelyLanguage, parseLeetCodeParams } from '../engine/leetcodeParams';
+import { normalizeTestCaseLines } from '../../shared/stdinNormalize';
 import type { QuestionType, SupportedLanguage } from '../types/trace';
 
 interface Props {
@@ -56,18 +57,19 @@ export function CodeEditorPane({
   const decorationsRef = useRef<{ set: (d: unknown[]) => void } | null>(null);
   const onRunRef = useRef(onRun);
   onRunRef.current = onRun;
-  const [showStdin, setShowStdin] = useState(false);
+  const [showStdin, setShowStdin] = useState(true);
 
   const parsedParams = useMemo(() => parseLeetCodeParams(code, language), [code, language]);
   const likelyLanguage = useMemo(() => detectLikelyLanguage(code), [code]);
   const hasLangMismatch = likelyLanguage !== null && likelyLanguage !== language;
-  const stdinLines = useMemo(() => (stdin.length > 0 ? stdin.split(/\r?\n/) : []), [stdin]);
+  const stdinLines = useMemo(() => (stdin.length > 0 ? normalizeTestCaseLines(stdin) : []), [stdin]);
 
   const handleParamChange = (paramIdx: number, nextVal: string) => {
-    const nextLines = parsedParams.map((p, idx) =>
+    const paramLines = parsedParams.map((p, idx) =>
       idx === paramIdx ? nextVal : (stdinLines[idx] !== undefined ? stdinLines[idx] : p.defaultValue)
     );
-    onStdinChange(nextLines.join('\n'));
+    const trailingLines = stdinLines.slice(parsedParams.length);
+    onStdinChange([...paramLines, ...trailingLines].join('\n'));
   };
 
   const handleMount: OnMount = (editor, monaco) => {
@@ -236,107 +238,75 @@ export function CodeEditorPane({
       </div>
 
       <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-        {parsedParams.length > 0 ? (
-          <div className="px-3 py-2" aria-label="LeetCode parameter inputs">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Function Inputs (auto-detected)
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowStdin((v) => !v)}
-                aria-expanded={showStdin}
-                className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <span>Raw stdin</span>
-                {showStdin ? (
-                  <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                ) : (
-                  <ChevronUp className="h-3 w-3" aria-hidden="true" />
-                )}
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {parsedParams.map((param, idx) => {
-                const lineVal = stdinLines[idx];
-                const effectiveVal = lineVal !== undefined && stdin.length > 0 ? lineVal : param.defaultValue;
-                return (
-                  <div key={`${param.name}-${idx}`} className="flex items-center gap-1.5">
-                    <label
-                      htmlFor={`lc-param-${param.name}-${idx}`}
-                      className="shrink-0 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-300"
-                      title={param.typeLabel}
-                    >
-                      {param.name} =
-                    </label>
-                    <input
-                      id={`lc-param-${param.name}-${idx}`}
-                      type="text"
-                      value={effectiveVal}
-                      placeholder={param.defaultValue}
-                      onChange={(e) => handleParamChange(idx, e.target.value)}
-                      className="min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs"
-                      style={{
-                        backgroundColor: 'var(--surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-            {showStdin && (
+        <div className="flex items-center justify-between px-3 py-1.5" style={{ backgroundColor: 'var(--surface-muted)' }}>
+          <button
+            type="button"
+            onClick={() => setShowStdin((v) => !v)}
+            aria-expanded={showStdin}
+            className="flex flex-1 items-center justify-between text-xs font-semibold"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span>Test Cases{parsedParams.length > 0 ? ` (${parsedParams.map((p) => p.name).join(', ')})` : ' (stdin)'}</span>
+            {showStdin ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
+        {showStdin && (
+          <div className="flex flex-col gap-2 px-3 py-2" aria-label={parsedParams.length > 0 ? 'LeetCode parameter inputs' : 'Test cases panel'}>
+            {parsedParams.length > 0 && (
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {parsedParams.map((param, idx) => {
+                  const lineVal = stdinLines[idx];
+                  const effectiveVal = lineVal !== undefined && stdin.length > 0 ? lineVal : param.defaultValue;
+                  return (
+                    <div key={`${param.name}-${idx}`} className="flex items-center gap-1.5">
+                      <label
+                        htmlFor={`lc-param-${param.name}-${idx}`}
+                        className="shrink-0 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-300"
+                        title={param.typeLabel}
+                      >
+                        {param.name} =
+                      </label>
+                      <input
+                        id={`lc-param-${param.name}-${idx}`}
+                        type="text"
+                        value={effectiveVal}
+                        placeholder={param.defaultValue}
+                        onChange={(e) => handleParamChange(idx, e.target.value)}
+                        className="min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs"
+                        style={{
+                          backgroundColor: 'var(--surface-muted)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="stdin-box" className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Test Cases (one value per line, e.g. <code>[3,2,0,-4]</code> then <code>1</code>)
+              </label>
               <textarea
                 id="stdin-box"
-                rows={2}
+                rows={3}
                 value={stdin}
                 onChange={(e) => onStdinChange(e.target.value)}
-                placeholder="Optional raw multi-line stdin..."
-                className="mt-2 w-full rounded-lg border p-2 font-mono text-xs"
+                placeholder={'[3,2,0,-4]\n1'}
+                className="min-h-[68px] max-h-[200px] w-full resize-y rounded-lg border p-2 font-mono text-xs"
                 style={{
                   backgroundColor: 'var(--surface-muted)',
                   borderColor: 'var(--border-subtle)',
                 }}
               />
-            )}
+            </div>
           </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => setShowStdin((v) => !v)}
-              aria-expanded={showStdin}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <span>Program Input (stdin)</span>
-              {showStdin ? (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </button>
-            {showStdin && (
-              <div className="px-3 pb-2.5">
-                <label htmlFor="stdin-box" className="sr-only">
-                  Standard input lines
-                </label>
-                <textarea
-                  id="stdin-box"
-                  rows={3}
-                  value={stdin}
-                  onChange={(e) => onStdinChange(e.target.value)}
-                  placeholder="Optional stdin or LeetCode inputs (one per line, e.g. [10,20,30,40])..."
-                  className="w-full rounded-lg border p-2 font-mono text-xs"
-                  style={{
-                    backgroundColor: 'var(--surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                />
-              </div>
-            )}
-          </>
         )}
       </div>
     </section>

@@ -90,6 +90,7 @@ export interface LinkedListModel {
   name: string;
   nodes: LinkedListNodeModel[];
   hasCycle: boolean;
+  variant?: 'singly' | 'doubly';
 }
 
 export interface TreeNodeDatum {

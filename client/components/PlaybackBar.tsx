@@ -55,13 +55,13 @@ export function PlaybackBar({
 
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5"
+      className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
       style={{
         backgroundColor: 'var(--surface-panel)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {/* Auto vs Step-by-Step mode selector */}
         <div
           role="group"
@@ -179,7 +179,7 @@ export function PlaybackBar({
         </div>
       </div>
 
-      <div className="flex flex-1 items-center gap-3 min-w-[180px] max-w-md">
+      <div className="flex flex-1 items-center gap-2 min-w-[140px] max-w-sm">
         <label htmlFor="step-scrubber" className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
           Step {totalSteps > 0 ? currentStep + 1 : 0}/{totalSteps}
           {currentLine ? ` · L${currentLine}` : ''}

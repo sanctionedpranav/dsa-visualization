@@ -279,7 +279,7 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
     expect(onStepChange).toHaveBeenCalledWith(3);
   });
 
-  it('CodeEditorPane renders auto-labeled LeetCode inputs, supports Ctrl+Enter run, and shows Final Result banner on canvas', () => {
+  it('CodeEditorPane renders auto-labeled LeetCode inputs and supports Ctrl+Enter run without Console Result banner', () => {
     const onStdinChange = jest.fn();
     const onRun = jest.fn();
     render(
@@ -314,7 +314,6 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
           frame={{ step: 4, line: 3, stdout: 'Output: [[3], [9, 20]]\n', stack: [], heap: {} }}
           speedMs={1200}
           isRunning={false}
-          isFinalStep={true}
         />
       </div>
     );
@@ -330,9 +329,7 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
     fireEvent.keyDown(screen.getByLabelText('Code editor'), { key: 'Enter', ctrlKey: true });
     expect(onRun).toHaveBeenCalled();
 
-    expect(screen.getByLabelText('Final result')).toBeInTheDocument();
-    expect(screen.getByText('Final Output')).toBeInTheDocument();
-    expect(screen.getByText('[[3], [9, 20]]')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Final result')).toBeNull();
   });
 
   it('VisualizerCanvas renders HashMap, HashSet, 2D Grid, Heap, and Graph visualizers', () => {
@@ -557,6 +554,121 @@ describe('Feature Suite: All UI Components, Controls, and Visualizers', () => {
     const switchBtn = screen.getByRole('button', { name: 'Switch to Java' });
     fireEvent.click(switchBtn);
     expect(onLanguageChange).toHaveBeenCalledWith('java');
+  });
+
+  it('App supports Expand Canvas toggle and InspectorPane supports panel tabs, size presets, and step change pills', () => {
+    render(<App />);
+
+    const expandBtn = screen.getByRole('button', { name: /Expand Canvas/i });
+    expect(expandBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(expandBtn);
+    expect(screen.getByRole('button', { name: /Show Code/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByLabelText('Code editor')).toBeNull();
+
+    // Inspector tabs allow focusing Console or Variables full-width and restoring All 3 Panels
+    const consoleTab = screen.getByRole('tab', { name: /^Console/i });
+    fireEvent.click(consoleTab);
+    expect(screen.queryByText('Local Variables')).toBeNull();
+    expect(screen.getByText('Console Output')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'All 3 Panels' }));
+    expect(screen.getByText('Local Variables')).toBeInTheDocument();
+    expect(screen.getByText('Call Stack (0)')).toBeInTheDocument();
+    expect(screen.getByText('Console Output')).toBeInTheDocument();
+
+    const collapseBtn = screen.getByRole('button', { name: 'Collapse inspector panel' });
+    fireEvent.click(collapseBtn);
+    expect(screen.queryByText('Local Variables')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand inspector panel' }));
+    expect(screen.getByText('Local Variables')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Reset Layout/i }));
+    expect(screen.getByLabelText('Code editor')).toBeInTheDocument();
+  });
+
+  it('LinkedListVisualizer renders distinct Singly and Doubly Linked List visuals with dual next/prev arrows', () => {
+    render(
+      <div>
+        <LinkedListVisualizer
+          model={{
+            id: 'singly_1',
+            name: 'sHead',
+            variant: 'singly',
+            hasCycle: false,
+            nodes: [
+              { id: 's1', value: '1', nextId: 's2', prevId: null, pointers: ['sHead'], highlighted: false },
+              { id: 's2', value: '2', nextId: null, prevId: null, pointers: [], highlighted: false },
+            ],
+          }}
+        />
+        <LinkedListVisualizer
+          model={{
+            id: 'doubly_1',
+            name: 'dHead',
+            variant: 'doubly',
+            hasCycle: false,
+            nodes: [
+              { id: 'd1', value: '10', nextId: 'd2', prevId: null, pointers: ['dHead'], highlighted: false },
+              { id: 'd2', value: '20', nextId: 'd3', prevId: 'd1', pointers: [], highlighted: false },
+              { id: 'd3', value: '30', nextId: null, prevId: 'd2', pointers: ['tail'], highlighted: true },
+            ],
+          }}
+        />
+      </div>
+    );
+
+    expect(screen.getByText('Singly Linked List')).toBeInTheDocument();
+    expect(screen.getByText('Doubly Linked List')).toBeInTheDocument();
+    expect(screen.getByText('next')).toBeInTheDocument();
+    expect(screen.getByText('prev')).toBeInTheDocument();
+    expect(screen.getByLabelText('Doubly linked list dHead with 3 nodes')).toBeInTheDocument();
+  });
+
+  it('CodeEditorPane keeps multi-line Test Cases box open and preserves cycle pos line when editing params', () => {
+    const onStdinChange = jest.fn();
+    render(
+      <CodeEditorPane
+        language="java"
+        questionType="linked-list"
+        code={`class Solution {\n  public boolean hasCycle(ListNode head) { return false; }\n}`}
+        stdin={'[3,2,0,-4]\n1'}
+        isRunning={false}
+        isDark={false}
+        onLanguageChange={() => {}}
+        onQuestionTypeChange={() => {}}
+        onCodeChange={() => {}}
+        onStdinChange={onStdinChange}
+        onRun={() => {}}
+      />
+    );
+
+    const box = screen.getByPlaceholderText(/\[3,2,0,-4\]/) as HTMLTextAreaElement;
+    expect(box.value).toBe('[3,2,0,-4]\n1');
+
+    const headInput = screen.getByLabelText('head =') as HTMLInputElement;
+    expect(headInput.value).toBe('[3,2,0,-4]');
+    fireEvent.change(headInput, { target: { value: '[1,2]' } });
+    expect(onStdinChange).toHaveBeenCalledWith('[1,2]\n1');
+  });
+
+  it('LinkedListVisualizer hides red cycle arrow and Cycle detected badge until hasCycle becomes true', () => {
+    const modelBase = {
+      id: 'cyc_defer',
+      name: 'listHead',
+      variant: 'singly' as const,
+      nodes: [
+        { id: 'c0', value: '3', nextId: 'c1', prevId: null, pointers: ['listHead'], highlighted: false },
+        { id: 'c1', value: '2', nextId: 'c2', prevId: null, pointers: [], highlighted: false },
+        { id: 'c2', value: '-4', nextId: 'c1', prevId: null, pointers: [], highlighted: false },
+      ],
+    };
+    const { container, rerender } = render(<LinkedListVisualizer model={{ ...modelBase, hasCycle: false }} />);
+    expect(screen.queryByText('Cycle detected')).toBeNull();
+    expect(container.querySelector('.stroke-rose-500')).toBeNull();
+
+    rerender(<LinkedListVisualizer model={{ ...modelBase, hasCycle: true }} />);
+    expect(screen.getByText('Cycle detected')).toBeInTheDocument();
+    expect(container.querySelector('.stroke-rose-500')).not.toBeNull();
   });
 });
 

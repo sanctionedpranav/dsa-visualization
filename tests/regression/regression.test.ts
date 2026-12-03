@@ -761,4 +761,230 @@ console.log(best);`;
     const scenes = detectSceneForFrames(res.frames, [], javaPartition);
     expect(scenes.some((s) => s.linkedLists.length > 0)).toBe(true);
   }, 30000);
+
+  it('REG-23: Final step keeps last active visual structure visible after function returns to module scope (JS & Python)', async () => {
+    const jsStarter = `function solve(nums) {
+  for (let i = 0; i < nums.length; i++) {
+    console.log(nums[i]);
+  }
+}
+
+solve([10, 20, 30, 40]);`;
+    const jsRes = executeInstrumentedJS(jsStarter, '');
+    expect(jsRes.status).toBe('ok');
+    const jsScenes = detectSceneForFrames(jsRes.frames, [], jsStarter);
+    const lastJsScene = jsScenes[jsScenes.length - 1];
+    expect(lastJsScene.arrays).toHaveLength(1);
+    expect(lastJsScene.arrays[0].values).toEqual([10, 20, 30, 40]);
+
+    const pyCode = `def solve(nums):
+    for i in range(len(nums)):
+        print(nums[i])
+
+solve([10, 20, 30, 40])`;
+    const pyRes = await runPythonTraceServer(pyCode, '');
+    expect(pyRes.status).toBe('ok');
+    const pyScenes = detectSceneForFrames(pyRes.frames, [], pyCode);
+    const lastPyScene = pyScenes[pyScenes.length - 1];
+    expect(lastPyScene.arrays).toHaveLength(1);
+    expect(lastPyScene.arrays[0].values).toEqual([10, 20, 30, 40]);
+  }, 30000);
+
+  it('REG-24: Doubly Linked List with prev/next links visualizes accurately across JS, Python, C, C++, and Java', async () => {
+    const jsDll = `class DNode {
+  constructor(val) { this.val = val; this.prev = null; this.next = null; }
+}
+const a = new DNode(1), b = new DNode(2), c = new DNode(3);
+a.next = b; b.prev = a;
+b.next = c; c.prev = b;
+const head = a;
+console.log(head.next.next.prev.val);`;
+    const jsRes = executeInstrumentedJS(jsDll, '');
+    expect(jsRes.status).toBe('ok');
+    const jsScenes = detectSceneForFrames(jsRes.frames, [], jsDll);
+    expect(
+      jsScenes.some(
+        (s) =>
+          s.linkedLists.some(
+            (ll) =>
+              ll.variant === 'doubly' &&
+              ll.nodes.map((n) => n.value).join(',') === '1,2,3' &&
+              ll.nodes[1].prevId === ll.nodes[0].id
+          )
+      )
+    ).toBe(true);
+
+    const pyDll = `class DNode:
+    def __init__(self, val):
+        self.val = val
+        self.prev = None
+        self.next = None
+
+a = DNode(10)
+b = DNode(20)
+a.next = b
+b.prev = a
+head = a
+print(head.next.prev.val)`;
+    const pyRes = await runPythonTraceServer(pyDll, '');
+    expect(pyRes.status).toBe('ok');
+    const pyScenes = detectSceneForFrames(pyRes.frames, [], pyDll);
+    expect(
+      pyScenes.some((s) => s.linkedLists.some((ll) => ll.variant === 'doubly' && ll.nodes.length === 2))
+    ).toBe(true);
+
+    const cDll = `#include <stdio.h>
+#include <stdlib.h>
+typedef struct DNode {
+    int val;
+    struct DNode* prev;
+    struct DNode* next;
+} DNode;
+int main() {
+    DNode* a = malloc(sizeof(DNode));
+    DNode* b = malloc(sizeof(DNode));
+    a->val = 5; a->prev = NULL; a->next = b;
+    b->val = 15; b->prev = a; b->next = NULL;
+    DNode* head = a;
+    printf("%d\\n", head->next->prev->val);
+    return 0;
+}`;
+    const cRes = await runCCppTrace('c', cDll, '');
+    expect(cRes.status).toBe('ok');
+    const cScenes = detectSceneForFrames(cRes.frames, [], cDll);
+    expect(
+      cScenes.some(
+        (s) =>
+          s.linkedLists.some(
+            (ll) => ll.variant === 'doubly' && ll.nodes.map((n) => n.value).join(',') === '5,15'
+          )
+      )
+    ).toBe(true);
+
+    const cppDll = `#include <iostream>
+using namespace std;
+struct DNode {
+    int val;
+    DNode* prev;
+    DNode* next;
+    DNode(int v) : val(v), prev(nullptr), next(nullptr) {}
+};
+int main() {
+    DNode* a = new DNode(7);
+    DNode* b = new DNode(14);
+    DNode* c = new DNode(21);
+    a->next = b; b->prev = a;
+    b->next = c; c->prev = b;
+    DNode* head = a;
+    cout << head->next->next->prev->val << endl;
+    return 0;
+}`;
+    const cppRes = await runCCppTrace('cpp', cppDll, '');
+    expect(cppRes.status).toBe('ok');
+    const cppScenes = detectSceneForFrames(cppRes.frames, [], cppDll);
+    expect(
+      cppScenes.some(
+        (s) =>
+          s.linkedLists.some(
+            (ll) => ll.variant === 'doubly' && ll.nodes.map((n) => n.value).join(',') === '7,14,21'
+          )
+      )
+    ).toBe(true);
+
+    const javaDll = `public class Main {
+    static class DNode {
+        int val;
+        DNode prev;
+        DNode next;
+        DNode(int v) { val = v; }
+    }
+    public static void main(String[] args) {
+        DNode a = new DNode(100);
+        DNode b = new DNode(200);
+        a.next = b;
+        b.prev = a;
+        DNode head = a;
+        System.out.println(head.next.prev.val);
+    }
+}`;
+    const javaRes = await runJavaTrace(javaDll, '');
+    expect(javaRes.status).toBe('ok');
+    const javaScenes = detectSceneForFrames(javaRes.frames, [], javaDll);
+    expect(
+      javaScenes.some(
+        (s) =>
+          s.linkedLists.some(
+            (ll) => ll.variant === 'doubly' && ll.nodes.map((n) => n.value).join(',') === '100,200'
+          )
+      )
+    ).toBe(true);
+  }, 45000);
+
+  it('REG-25: LeetCode LinkedList Cycle test cases ([3,2,0,-4]\\n1 and pos=-1) link cycles accurately across JS, Python, C++, and Java', async () => {
+    const jsCycle = `var hasCycle = function(head) {
+  let slow = head, fast = head;
+  while (fast && fast.next) {
+    slow = slow.next;
+    fast = fast.next.next;
+    if (slow === fast) return true;
+  }
+  return false;
+};`;
+    const jsTrue = executeInstrumentedJS(jsCycle, '[3,2,0,-4]\n1');
+    expect(jsTrue.status).toBe('ok');
+    expect(jsTrue.frames[jsTrue.frames.length - 1].stdout).toContain('Output: true');
+    const jsTrueScenes = detectSceneForFrames(jsTrue.frames, [], jsCycle);
+    const firstJsLl = jsTrueScenes.find((s) => s.linkedLists.length > 0)?.linkedLists[0];
+    expect(firstJsLl?.hasCycle).toBe(false);
+    expect(jsTrueScenes[jsTrueScenes.length - 1].linkedLists[0].hasCycle).toBe(true);
+
+    const jsFalse = executeInstrumentedJS(jsCycle, '[3,2,0,-4]\n-1');
+    expect(jsFalse.frames[jsFalse.frames.length - 1].stdout).toContain('Output: false');
+
+    const pyCycle = `class Solution:
+    def hasCycle(self, head: Optional[ListNode]) -> bool:
+        slow = fast = head
+        while fast and fast.next:
+            slow = slow.next
+            fast = fast.next.next
+            if slow is fast:
+                return True
+        return False`;
+    const pyTrue = await runPythonTraceServer(pyCycle, 'Input: head = [3,2,0,-4], pos = 1');
+    expect(pyTrue.status).toBe('ok');
+    expect(pyTrue.frames[pyTrue.frames.length - 1].stdout).toContain('Output: True');
+
+    const cppCycle = `class Solution {
+public:
+    bool hasCycle(ListNode *head) {
+        ListNode *slow = head, *fast = head;
+        while (fast && fast->next) {
+            slow = slow->next;
+            fast = fast->next->next;
+            if (slow == fast) return true;
+        }
+        return false;
+    }
+};`;
+    const cppTrue = await runCCppTrace('cpp', cppCycle, '[3,2,0,-4]\n1');
+    expect(cppTrue.status).toBe('ok');
+    expect(cppTrue.frames[cppTrue.frames.length - 1].stdout).toContain('Output: true');
+
+    const javaCycle = `public class Solution {
+    public boolean hasCycle(ListNode head) {
+        ListNode slow = head, fast = head;
+        while (fast != null && fast.next != null) {
+            slow = slow.next;
+            fast = fast.next.next;
+            if (slow == fast) return true;
+        }
+        return false;
+    }
+}`;
+    const javaTrue = await runJavaTrace(javaCycle, '[3,2,0,-4]\n1');
+    expect(javaTrue.status).toBe('ok');
+    expect(javaTrue.frames[javaTrue.frames.length - 1].stdout).toContain('Output: true');
+    const javaFalse = await runJavaTrace(javaCycle, '[3,2,0,-4]\n-1');
+    expect(javaFalse.frames[javaFalse.frames.length - 1].stdout).toContain('Output: false');
+  }, 45000);
 });

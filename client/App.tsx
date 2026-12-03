@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutGrid, Moon, Sparkles, Sun } from 'lucide-react';
+import { LayoutGrid, Maximize2, Minimize2, Moon, Sparkles, Sun } from 'lucide-react';
 import { CodeEditorPane } from './components/CodeEditorPane';
 import { InspectorPane } from './components/InspectorPane';
 import { PlaybackBar, type PlaybackMode } from './components/PlaybackBar';
@@ -11,8 +11,8 @@ import { getDefaultTraceClient, runTrace } from './engine/runner';
 import { STARTER_CODE } from './presets/starters';
 import type { QuestionType, StepMarkerKind, SupportedLanguage, TraceFrame } from './types/trace';
 
-const DEFAULT_LEFT_PCT = 42;
-const DEFAULT_INSPECTOR_H = 190;
+const DEFAULT_LEFT_PCT = 34;
+const DEFAULT_INSPECTOR_H = 220;
 
 function loadStoredNumber(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -46,11 +46,13 @@ export function App() {
 
   const mainRef = useRef<HTMLElement | null>(null);
   const [leftPct, setLeftPct] = useState<number>(() =>
-    loadStoredNumber('dsa_left_pct', DEFAULT_LEFT_PCT, 20, 75)
+    loadStoredNumber('dsa_left_pct_v2', DEFAULT_LEFT_PCT, 18, 70)
   );
   const [inspectorHeight, setInspectorHeight] = useState<number>(() =>
-    loadStoredNumber('dsa_inspector_h', DEFAULT_INSPECTOR_H, 90, 440)
+    loadStoredNumber('dsa_inspector_h_v2', DEFAULT_INSPECTOR_H, 100, 480)
   );
+  const [focusCanvas, setFocusCanvas] = useState<boolean>(false);
+  const [inspectorSizeMode, setInspectorSizeMode] = useState<'normal' | 'tall' | 'collapsed'>('normal');
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
@@ -63,7 +65,7 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('dsa_left_pct', String(Math.round(leftPct)));
+      localStorage.setItem('dsa_left_pct_v2', String(Math.round(leftPct)));
     } catch {
       // ignore
     }
@@ -71,7 +73,7 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('dsa_inspector_h', String(Math.round(inspectorHeight)));
+      localStorage.setItem('dsa_inspector_h_v2', String(Math.round(inspectorHeight)));
     } catch {
       // ignore
     }
@@ -268,9 +270,18 @@ export function App() {
   };
 
   const resetLayout = () => {
+    setFocusCanvas(false);
+    setInspectorSizeMode('normal');
     setLeftPct(DEFAULT_LEFT_PCT);
     setInspectorHeight(DEFAULT_INSPECTOR_H);
   };
+
+  const effectiveInspectorH =
+    inspectorSizeMode === 'collapsed'
+      ? 40
+      : inspectorSizeMode === 'tall'
+        ? Math.max(inspectorHeight, 330)
+        : inspectorHeight;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -331,6 +342,29 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setFocusCanvas((v) => !v)}
+            aria-pressed={focusCanvas}
+            title={focusCanvas ? 'Show code editor alongside visual canvas' : 'Expand visual canvas and inspector across full width'}
+            className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium hover:bg-indigo-500/10 ${
+              focusCanvas ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300' : ''
+            }`}
+            style={!focusCanvas ? { borderColor: 'var(--border-subtle)' } : undefined}
+          >
+            {focusCanvas ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Show Code</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Expand Canvas</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={resetLayout}
             title="Reset panel sizes to default"
             className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium hover:bg-indigo-500/10"
@@ -362,43 +396,47 @@ export function App() {
         className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row"
       >
         {/* Left pane: Code Editor */}
-        <div
-          className="min-h-[260px] shrink-0 overflow-hidden lg:min-h-0"
-          style={isDesktop ? { width: `${leftPct}%` } : { height: '42%' }}
-        >
-          <CodeEditorPane
-            language={language}
-            questionType={questionType}
-            code={code}
-            stdin={stdin}
-            activeLine={currentFrame?.line}
-            isRunning={isRunning}
-            isWakingBackend={isRunning && isSlowRun}
-            isDark={isDark}
-            onLanguageChange={handleLanguageChange}
-            onQuestionTypeChange={setQuestionType}
-            onCodeChange={setCode}
-            onStdinChange={setStdin}
-            onRun={() => void handleRun()}
-          />
-        </div>
+        {!focusCanvas && (
+          <>
+            <div
+              className="min-h-[260px] shrink-0 overflow-hidden lg:min-h-0"
+              style={isDesktop ? { width: `${leftPct}%` } : { height: '42%' }}
+            >
+              <CodeEditorPane
+                language={language}
+                questionType={questionType}
+                code={code}
+                stdin={stdin}
+                activeLine={currentFrame?.line}
+                isRunning={isRunning}
+                isWakingBackend={isRunning && isSlowRun}
+                isDark={isDark}
+                onLanguageChange={handleLanguageChange}
+                onQuestionTypeChange={setQuestionType}
+                onCodeChange={setCode}
+                onStdinChange={setStdin}
+                onRun={() => void handleRun()}
+              />
+            </div>
 
-        {/* Main Horizontal / Vertical Resizer */}
-        <SplitDivider
-          orientation={isDesktop ? 'vertical' : 'horizontal'}
-          label="Resize code editor and visualizer workspace"
-          valueNow={leftPct}
-          valueMin={20}
-          valueMax={75}
-          onDragDelta={(delta) => {
-            if (!isDesktop) return;
-            const totalW = mainRef.current?.clientWidth || window.innerWidth || 1200;
-            const dPct = (delta / totalW) * 100;
-            setLeftPct((p) => Math.min(75, Math.max(20, p + dPct)));
-          }}
-          onKeyboardStep={(dir) => setLeftPct((p) => Math.min(75, Math.max(20, p + dir * 2)))}
-          onReset={() => setLeftPct(DEFAULT_LEFT_PCT)}
-        />
+            {/* Main Horizontal / Vertical Resizer */}
+            <SplitDivider
+              orientation={isDesktop ? 'vertical' : 'horizontal'}
+              label="Resize code editor and visualizer workspace"
+              valueNow={leftPct}
+              valueMin={18}
+              valueMax={70}
+              onDragDelta={(delta) => {
+                if (!isDesktop) return;
+                const totalW = mainRef.current?.clientWidth || window.innerWidth || 1200;
+                const dPct = (delta / totalW) * 100;
+                setLeftPct((p) => Math.min(70, Math.max(18, p + dPct)));
+              }}
+              onKeyboardStep={(dir) => setLeftPct((p) => Math.min(70, Math.max(18, p + dir * 2)))}
+              onReset={() => setLeftPct(DEFAULT_LEFT_PCT)}
+            />
+          </>
+        )}
 
         {/* Right pane: Playback + Visualizer Canvas + Resizable Inspector */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -445,27 +483,36 @@ export function App() {
               error={error}
               truncatedReason={truncatedReason}
               isRunning={isRunning}
-              isFinalStep={frames.length > 0 && currentStep === frames.length - 1}
             />
           </div>
 
           <SplitDivider
             orientation="horizontal"
             label="Resize visualizer canvas and execution inspector"
-            valueNow={inspectorHeight}
+            valueNow={effectiveInspectorH}
             valueMin={90}
-            valueMax={440}
-            onDragDelta={(dy) =>
-              setInspectorHeight((h) => Math.min(440, Math.max(90, h - dy)))
-            }
-            onKeyboardStep={(dir) =>
-              setInspectorHeight((h) => Math.min(440, Math.max(90, h - dir * 16)))
-            }
-            onReset={() => setInspectorHeight(DEFAULT_INSPECTOR_H)}
+            valueMax={480}
+            onDragDelta={(dy) => {
+              setInspectorSizeMode('normal');
+              setInspectorHeight((h) => Math.min(480, Math.max(100, h - dy)));
+            }}
+            onKeyboardStep={(dir) => {
+              setInspectorSizeMode('normal');
+              setInspectorHeight((h) => Math.min(480, Math.max(100, h - dir * 16)));
+            }}
+            onReset={() => {
+              setInspectorSizeMode('normal');
+              setInspectorHeight(DEFAULT_INSPECTOR_H);
+            }}
           />
 
-          <div className="shrink-0 overflow-hidden" style={{ height: `${inspectorHeight}px` }}>
-            <InspectorPane frame={currentFrame} prevFrame={prevFrame} />
+          <div className="shrink-0 overflow-hidden" style={{ height: `${effectiveInspectorH}px` }}>
+            <InspectorPane
+              frame={currentFrame}
+              prevFrame={prevFrame}
+              sizeMode={inspectorSizeMode}
+              onSizeModeChange={setInspectorSizeMode}
+            />
           </div>
         </div>
       </main>

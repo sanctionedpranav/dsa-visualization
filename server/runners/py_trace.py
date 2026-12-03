@@ -2,6 +2,7 @@ import inspect
 import io
 import json
 import math
+import re
 import sys
 import types
 from collections import Counter, defaultdict, deque
@@ -45,26 +46,88 @@ def _build_tree(vals):
     return root
 
 
-def _build_list(vals):
+def _build_list(vals, cycle_pos=-1):
     head = tail = None
+    nodes = []
     for v in vals:
         node = ListNode(v)
+        nodes.append(node)
         if head is None:
             head = tail = node
         else:
             tail.next = node
             tail = node
+    if tail is not None and 0 <= cycle_pos < len(nodes):
+        tail.next = nodes[cycle_pos]
     return head
+
+
+def _split_top_level_assigns(line):
+    parts = []
+    bracket = brace = paren = 0
+    quote = None
+    start = 0
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote and (i == 0 or line[i - 1] != "\\"):
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            continue
+        if ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}" and brace > 0:
+            brace -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "," and bracket == 0 and brace == 0 and paren == 0:
+            rest = line[i + 1:].strip()
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", rest):
+                piece = line[start:i].strip()
+                if piece:
+                    parts.append(piece)
+                start = i + 1
+    tail = line[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _normalize_stdin_lines(stdin_text):
+    out = []
+    for raw_ln in (stdin_text or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        ln = re.sub(r"^Input\s*:\s*", "", ln, flags=re.I).strip()
+        if not ln:
+            continue
+        chunks = _split_top_level_assigns(ln) if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", ln) else [ln]
+        for ch in chunks:
+            m = re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.+)$", ch)
+            cleaned = (m.group(1) if m else ch).strip()
+            if cleaned:
+                out.append(cleaned)
+    return out
 
 
 def _build_leetcode_args(method, stdin_text):
     sig = inspect.signature(method)
-    stdin_lines = [ln.strip() for ln in (stdin_text or "").splitlines() if ln.strip()]
+    stdin_lines = _normalize_stdin_lines(stdin_text)
+    param_items = [(pname, param) for pname, param in sig.parameters.items() if pname != "self"]
+    extra_cycle_pos = -1
+    if len(stdin_lines) > len(param_items) and re.match(r"^-?\d+$", stdin_lines[len(param_items)]):
+        extra_cycle_pos = int(stdin_lines[len(param_items)])
     args = []
     watch = {}
-    for idx, (pname, param) in enumerate(sig.parameters.items()):
-        if pname == "self":
-            continue
+    for pname, param in param_items:
         arg_idx = len(args)
         raw = stdin_lines[arg_idx] if arg_idx < len(stdin_lines) else None
         ann = str(param.annotation) if param.annotation is not inspect._empty else ""
@@ -76,7 +139,7 @@ def _build_leetcode_args(method, stdin_text):
             watch["tree" if "tree" not in watch else f"tree_{arg_idx}"] = obj
         elif "ListNode" in ann or low in ("head", "l1", "l2"):
             vals = json.loads(raw) if raw else [10, 20, 30, 40, 50]
-            obj = _build_list(vals)
+            obj = _build_list(vals, extra_cycle_pos if arg_idx == 0 else -1)
             args.append(obj)
             watch["listHead" if "listHead" not in watch else f"list_{arg_idx}"] = obj
         elif "List[" in ann or "list[" in ann or "Sequence[" in ann or ann in ("list", "<class 'list'>"):

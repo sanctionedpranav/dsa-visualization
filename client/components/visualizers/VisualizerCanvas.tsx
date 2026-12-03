@@ -1,4 +1,3 @@
-import { CheckCircle2 } from 'lucide-react';
 import type { DetectedScene, TraceFrame } from '../../types/trace';
 import { ArrayVisualizer } from './ArrayVisualizer';
 import { GraphVisualizer } from './GraphVisualizer';
@@ -20,7 +19,6 @@ interface Props {
   error?: string;
   truncatedReason?: 'MAX_STEPS' | 'TIMEOUT' | null;
   isRunning: boolean;
-  isFinalStep?: boolean;
 }
 
 export function VisualizerCanvas({
@@ -30,15 +28,7 @@ export function VisualizerCanvas({
   error,
   truncatedReason,
   isRunning,
-  isFinalStep = false,
 }: Props) {
-  const rawStdout = frame?.stdout ?? '';
-  const outputMatch = rawStdout.match(/^Output:\s*(.+)$/m);
-  const finalOutputText = outputMatch
-    ? outputMatch[1].trim()
-    : isFinalStep && rawStdout.trim()
-      ? rawStdout.trim()
-      : null;
   const hasOtherVisualsBesideRecursion =
     scene.recursion !== null &&
     (scene.recursion.callTree !== null ||
@@ -70,7 +60,7 @@ export function VisualizerCanvas({
     scene.math !== null;
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-4">
+    <div className="flex h-full flex-col gap-2.5 overflow-y-auto p-3">
       {error && (
         <div
           role="alert"
@@ -93,19 +83,21 @@ export function VisualizerCanvas({
       {frame && (
         <div
           aria-live="polite"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 shadow-xs"
+          className="flex flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 shadow-xs"
           style={{
             backgroundColor: 'var(--surface-panel)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <span className="shrink-0 rounded-md bg-indigo-600 px-2 py-0.5 font-mono text-xs font-semibold text-white">
-              ▶ Line {frame.line}
-            </span>
-            <span className="truncate font-mono text-xs font-medium">
-              {scene.stepDescription || `Line ${frame.line}`}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="shrink-0 rounded-md bg-indigo-600 px-2 py-0.5 font-mono text-xs font-semibold text-white">
+                ▶ Line {frame.line}
+              </span>
+              <span className="truncate font-mono text-xs sm:text-[13px] font-semibold">
+                {scene.stepDescription || `Line ${frame.line}`}
+              </span>
+            </div>
             {scene.conditionCallout && (
               <span
                 className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
@@ -120,40 +112,39 @@ export function VisualizerCanvas({
               </span>
             )}
           </div>
-          {scene.actionSummary.length > 1 && (
+          {scene.actionSummary.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {scene.actionSummary.slice(1).map((item, i) => (
-                <span
-                  key={`${item}-${i}`}
-                  className="rounded-md border px-2 py-0.5 font-mono text-[11px]"
-                  style={{
-                    backgroundColor: 'var(--surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  {item}
-                </span>
-              ))}
+              <span
+                className="text-[10.5px] font-semibold uppercase tracking-wide"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Changes:
+              </span>
+              {scene.actionSummary.map((item, i) => {
+                const isMutation = /^(?:Swap|Update|Push|Pop|Enqueue|Dequeue|Insert|Add)/i.test(item) || item.includes('→');
+                return (
+                  <span
+                    key={`${item}-${i}`}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                      isMutation
+                        ? 'border-amber-500/40 bg-amber-500/10 font-medium text-amber-800 dark:text-amber-200'
+                        : ''
+                    }`}
+                    style={
+                      !isMutation
+                        ? {
+                            backgroundColor: 'var(--surface-muted)',
+                            borderColor: 'var(--border-subtle)',
+                          }
+                        : undefined
+                    }
+                  >
+                    {item}
+                  </span>
+                );
+              })}
             </div>
           )}
-        </div>
-      )}
-
-      {isFinalStep && finalOutputText && (
-        <div
-          role="status"
-          aria-label="Final result"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 shadow-xs"
-        >
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-              {outputMatch ? 'Final Output' : 'Console Result'}
-            </span>
-          </div>
-          <code className="font-mono text-sm font-bold text-emerald-900 dark:text-emerald-100 break-all">
-            {finalOutputText}
-          </code>
         </div>
       )}
 
